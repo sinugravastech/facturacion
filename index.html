@@ -933,6 +933,9 @@ html:has(.modal-bd .ff){overflow:hidden;scrollbar-gutter:stable}
 /* Quién hizo la orden, en pequeño debajo de la fecha */
 .or-autor{max-width:130px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;font-weight:500;color:var(--text-3)}
 .or-autor svg{vertical-align:-1px;margin-right:3px}
+/* El consecutivo del mantenimiento de Flota, en pequeño debajo del equipo */
+.or-mant{max-width:170px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 10.5px/1.35 Consolas,"Courier New",monospace;color:var(--accent)}
+.or-mant svg{vertical-align:-1px;margin-right:3px;color:var(--accent)}
 /* Para qué es: en la lista, al lado del número; en la orden, debajo del título;
    en la hoja, la primera fila */
 .or-eq{font-weight:650;color:var(--text)}
@@ -943,6 +946,10 @@ html:has(.modal-bd .ff){overflow:hidden;scrollbar-gutter:stable}
 .or-para span{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--accent)}
 .or-para b{font-size:15px;font-weight:750}
 .or-para small{font-size:12px;color:var(--text-2)}
+.or-para .or-para-m{display:inline-flex;align-items:center;gap:5px;padding-left:9px;border-left:1px solid var(--accent);font:700 13px/1.2 Consolas,"Courier New",monospace;color:var(--text)}
+.or-para .or-para-m svg{color:var(--accent)}
+.or-para .or-para-m:first-child{padding-left:0;border-left:0}
+@media (max-width:640px){.or-para .or-para-m{padding-left:0;border-left:0}}
 .hj-fila.hj-eq .hj-lbl{background:var(--accent-soft);color:var(--accent);font-size:11px}
 .hj-fila.hj-eq .hj-val{background:var(--accent-soft)}
 .hj-eq .hj-campo .inp{height:38px;font-size:15px}
@@ -968,9 +975,9 @@ html:has(.modal-bd .ff){overflow:hidden;scrollbar-gutter:stable}
 .eq-flota svg{vertical-align:-1px}
 /* Contado o crédito, debajo del tipo */
 .or-pago{display:flex;align-items:center;gap:3px;margin-top:3px;font-size:10.5px;font-weight:650;white-space:nowrap}
-.or-pago.contado{color:var(--ok-700)}
+.or-pago.contado,.or-pago.tarjeta{color:var(--ok-700)}
 .or-pago.credito{color:var(--warn-700)}
-html[data-theme="dark"] .or-pago.contado{color:var(--ok-500)}
+html[data-theme="dark"] .or-pago.contado,html[data-theme="dark"] .or-pago.tarjeta{color:var(--ok-500)}
 html[data-theme="dark"] .or-pago.credito{color:var(--warn-500)}
 /* Remisiones: la hoja para armarla, con lo de cada orden junto, y la lista
    para escoger las órdenes que van */
@@ -1158,6 +1165,12 @@ html[data-theme="dark"] .pr-ok{color:var(--ok-500)}
 .dp-para-t b{font-size:12.5pt;font-weight:800;text-transform:uppercase}
 .dp-placa{flex:0 0 auto;border:1.5px solid #000;border-radius:1.5mm;padding:.6mm 2.6mm;background:#fff;
   font-family:Consolas,"Courier New",monospace;font-size:12.5pt;font-weight:800;letter-spacing:.5px}
+/* El consecutivo del mantenimiento de Flota (Juan, 03/12/2026). Sólo sale si la
+   orden lo tiene: entonces cambia la hoja y con ella su huella, así que esta
+   regla nueva no necesita subirle a HojaFlota.DISENO */
+.dp-mant{flex:0 0 auto;border:1.5px solid #000;border-radius:1.5mm;padding:.4mm 2.4mm;background:#fff;text-align:center;line-height:1.15}
+.dp-mant small{display:block;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#333}
+.dp-mant b{display:block;font-family:Consolas,"Courier New",monospace;font-size:11pt;font-weight:800;letter-spacing:.3px;white-space:nowrap}
 .dp-sec{border:1.2px solid #000;border-top:none}
 .dp-sec-t{background:#e6e6e6;padding:1.2mm 3mm;font-size:8pt;font-weight:800;text-transform:uppercase;
   letter-spacing:.4px;border-bottom:1px solid #000}
@@ -1992,7 +2005,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.24.0',
+  version: '2.26.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -2464,6 +2477,8 @@ const Icon = (() => {
     pin: 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
     calendar: 'M19 4H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z M16 2v4 M8 2v4 M3 10h18',
     cash: 'M12 1v22 M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6',
+    card: 'M3 4h18a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M1 10h22',
+    tool: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z',
     canoa: 'M3 15h18l-2.5 4.5h-13z M12 3v12 M12 4.5l5.5 8H12',
     tag: 'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z M7 7h.01',
     filter: 'M22 3H2l8 9.46V19l4 2v-8.54L22 3z',
@@ -3791,6 +3806,14 @@ const Modelo = {
   /** La factura que no se pudo repartir por artículo: compras puso solo su valor
       total, y ese es el total de la orden. Igual el pago de contado */
   soloValor(o) { return !!(o && o.factura && o.factura.soloValor && Money.parse(o.factura.valor) > 0); },
+  /** «Consignada a la tarjeta del operario» (Juan, 21/11/2026): el conductor le
+      pagó al proveedor con su tarjeta de la empresa y contabilidad después se la
+      devuelve. Esa orden nunca tiene factura: en su lugar queda este texto, que
+      es el que ve Flota, con lo que se pagó como su valor */
+  TARJETA: 'Sin factura · tarjeta del operario',
+  porTarjeta(o) { return !!(o && o.factura && o.factura.tarjeta); },
+  /** Pagada sin factura: de contado en el momento, o con la tarjeta del operario */
+  pagadaSinFactura(o) { return !!(o && o.pago && o.pago.contado) || Modelo.porTarjeta(o); },
   /** Lo que suman los artículos, sin mirar la factura */
   totalesArticulos(o) {
     const items = (o.items || []).filter(Modelo.itemValido);
@@ -4991,6 +5014,8 @@ const OrdenService = {
     const llega = ahora.estado === 'ESPERANDO';
     o.factura = Object.assign({}, ahora.factura, { numero, fecha: factura.fecha });
     if (solo) Object.assign(o.factura, { soloValor: true, valor }); else delete o.factura.soloValor;
+    /* Una factura de verdad ya no es «sin factura» */
+    delete o.factura.tarjeta; delete o.factura.nota;
     return this.guardar(o, nuevos, (llega ? 'Llegó la factura ' : 'Factura corregida: ') + numero + (solo ? ' · solo su valor, ' + Money.fmt(valor) : ''),
       { estado: llega ? 'CONTABILIDAD' : ahora.estado, factura: true });
   },
@@ -5016,6 +5041,31 @@ const OrdenService = {
     o.pago = { fecha: recibo.fecha, nota: 'De contado', contado: true };
     return this.guardar(o, nuevos, 'Pagada de contado el ' + Fecha.corta(recibo.fecha) + (numero ? ' · recibo ' + numero : ''),
       { estado: 'PAGADA', factura: true, pago: true });
+  },
+  /** «Consignada a la tarjeta del operario» (Juan, 21/11/2026): cuando el
+      mecánico es nuevo o el trabajo es pequeño, el conductor le paga con su
+      tarjeta de la empresa y contabilidad después se la devuelve. Esa orden
+      nunca va a tener factura: queda pagada de una vez (así lo escogió Juan),
+      con lo que se pagó como su total, igual que «Poner solo el valor pagado».
+      Sobre una que ya está así, la corrige. pago: { valor, fecha, nota } */
+  async guardarTarjeta(entrada, pago, nuevos) {
+    Permiso.exigir('pagar');
+    const o = this.actual(entrada);
+    const corrige = Modelo.porTarjeta(o) && o.estado === 'PAGADA';
+    const valor = Money.parse(pago.valor), nota = String(pago.nota || '').replace(/\s+/g, ' ').trim();
+    const e = {};
+    if (!corrige && o.estado !== 'ESPERANDO') e.estado = o.estado === 'ANULADA' ? 'La orden está anulada.' : 'Esta orden ya no está esperando: ya tiene su factura o su pago.';
+    if (!(valor > 0)) e.valorPagado = 'Escriba el valor que se pagó.';
+    if (!Fecha.valida(pago.fecha)) e.pagoFecha = 'Revise la fecha del pago.';
+    if (Object.keys(e).length) throw new ErrorValidacion(e);
+    o.factura = { numero: Modelo.TARJETA, fecha: pago.fecha, soloValor: true, valor, tarjeta: true };
+    if (nota) o.factura.nota = nota;
+    o.pago = { fecha: pago.fecha, nota: 'Con la tarjeta del operario' + (nota ? ' · ' + nota : ''), tarjeta: true };
+    /* El comprobante, si lo adjuntaron, queda con los demás archivos de la orden */
+    nuevos = (nuevos || []).filter(a => a.datos);
+    o.adjuntos = (o.adjuntos || []).concat(nuevos.map(Adjuntos.meta));
+    return this.guardar(o, nuevos, (corrige ? 'Pago con la tarjeta corregido: ' : 'Consignada a la tarjeta del operario · ') + Fecha.corta(pago.fecha) + ' · ' +
+      Money.fmt(valor) + (nota ? ' · ' + nota : ''), { estado: 'PAGADA', factura: true, pago: true });
   },
   /** Contabilidad, cuando la paga */
   async marcarPagada(entrada, pago) {
@@ -5546,6 +5596,86 @@ const Flota = {
   }
 };
 
+/* El consecutivo del mantenimiento de Flota de cada orden (Juan, 03/12/2026: «que
+   la orden lo lleve y que también vaya impreso en la orden y que los preventivos
+   también lleven uno»): MC-2026-0049 de un correctivo, MP-2026-0003 de un
+   preventivo, o los dos separados por coma si la orden está en dos. Se lee con
+   public.flota_consecutivos_de_ordenes() —el SQL 043 de Flota— con la sesión de
+   quien entra, y aquí no se guarda copia: si en Flota se quita el enlace o se
+   borra el mantenimiento, deja de salir. Sin el 043, sin permiso o sin conexión
+   todo sigue igual, sin el número. */
+const Mantenimientos = {
+  mapa: new Map(),          // id de la orden → su número
+  /* '' todavía no se sabe · 'listo' ya llegó · 'falta' no está la función en la nube */
+  estado: '',
+  CADA: 5 * 60000,
+  AL_ABRIR: 60000,
+  REINTENTO: 30000,
+  _cuando: 0, _fallo: false, _faltas: 0, _pidiendo: null, _firma: '[]', _aviso: false,
+  /** El consecutivo de una orden, o '' */
+  de(o) { return (o && !o.excel && this.mapa.get(o.id)) || ''; },
+  /** ¿Ya se sabe si hay números? Mientras tanto no se tocan las hojas que ve Flota */
+  listo() { return this.estado !== ''; },
+  /** El ícono y el número, para el encabezado de la orden */
+  chip(o) {
+    const n = this.de(o);
+    return n ? '<em class="or-para-m" style="font-style:normal" data-tip="El mantenimiento de Flota al que pertenece">' + Icon('tool', '', 13) + esc(n) + '</em>' : '';
+  },
+  /** Trae los números si pasaron cinco minutos (forzar: ya; si falló, al medio minuto). true si algo cambió */
+  traer(forzar) {
+    if (!db || !db.nube) return Promise.resolve(false);
+    if (this._pidiendo) return this._pidiendo;
+    if (!forzar && Date.now() - this._cuando < (this._fallo ? this.REINTENTO : this.CADA)) return Promise.resolve(false);
+    return (this._pidiendo = (async () => {
+      let bien = false;
+      try {
+        const r = await Nube.rpc('flota_consecutivos_de_ordenes', {}, { publico: true, leer: true });
+        bien = true;
+        this._aviso = false;
+        this._faltas = 0;
+        return this.poner(r);
+      } catch (e) {
+        if (NubeAdapter.faltaFuncion(e)) {
+          /* Si ya habían llegado, se sigue con los últimos. Si no, se pregunta otra vez al
+             medio minuto antes de creer que no está: Flota puede estarla cambiando */
+          if (this.estado === 'listo') bien = true;
+          else if (++this._faltas >= 2) {
+            bien = true;
+            if (this.estado === '') { this.estado = 'falta'; Bus.emit('mantenimientos:cambio'); }
+          }
+        } else if (!this._aviso) {
+          this._aviso = true;
+          console.warn('No se trajeron los consecutivos de los mantenimientos de Flota:', e);
+        }
+        return false;
+      } finally { this._cuando = Date.now(); this._fallo = !bien; this._pidiendo = null; }
+    })());
+  },
+  /** Llegó la respuesta, {orden: 'MC-2026-0049'}. true si cambió algo de lo que se ve */
+  poner(r) {
+    const nuevo = new Map();
+    if (r && typeof r === 'object' && !Array.isArray(r)) {
+      Object.keys(r).forEach(id => {
+        const n = typeof r[id] === 'string' ? r[id].trim().replace(/\s+/g, ' ') : '';
+        if (id && n) nuevo.set(id, n);
+      });
+    }
+    const firma = JSON.stringify([...nuevo].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+    const cambio = firma !== this._firma, primera = this.estado !== 'listo';
+    this.estado = 'listo';
+    if (cambio) { this.mapa = nuevo; this._firma = firma; }
+    if (cambio || primera) Bus.emit('mantenimientos:cambio');
+    return cambio;
+  },
+  /** Lo pide sin hacer esperar a nadie y, si algo cambió, vuelve a pintar lo que se ve
+      con los cuidados de siempre (Sincro.repintar) */
+  refrescar(forzar) {
+    this.traer(forzar).then(c => { if (c && Router.actual()) { Sincro.pendiente = true; Sincro.repintar(); } });
+  },
+  /** Al abrir la lista o una orden: lo último, como mucho una vez por minuto */
+  alAbrir() { if (Date.now() - this._cuando > this.AL_ABRIR) this.refrescar(true); }
+};
+
 /* La tarjeta del equipo en la hoja de la orden (Juan, 31/10/2026: «que salga
    hasta la información… bien bonito… cuando se selecciona un vehículo»). De
    Flota: la placa, la clase, marca, línea y modelo, el color, el conductor, la
@@ -5956,7 +6086,7 @@ const Buscador = {
     const nq = Txt.norm(q);
     const g = [];
     if (!nq) return g;
-    const ord = Datos.ordenes.filter(o => [o.numero, Modelo.codigo(o), Modelo.nombreProveedor(o), o.concepto, o.referencia, Modelo.nombreEquipo(o),
+    const ord = Datos.ordenes.filter(o => [o.numero, Modelo.codigo(o), Modelo.nombreProveedor(o), o.concepto, o.referencia, Modelo.nombreEquipo(o), Mantenimientos.de(o),
       o.factura && o.factura.numero, ...o.items.map(i => i.descripcion)].some(x => Txt.norm(x).includes(nq)))
       .sort((a, b) => (b.secuencia || 0) - (a.secuencia || 0)).slice(0, 7);
     if (ord.length) g.push({ t: 'Órdenes', items: ord.map(o => ({ ic: 'doc', html: '<span class="mono fw7">' + esc(Modelo.codigo(o)) + '</span> · ' + Txt.resaltar(Modelo.nombreProveedor(o), q),
@@ -6034,6 +6164,7 @@ const Comp = {
   /** De contado o a crédito, a simple vista: las de crédito son las que esperan factura y pago */
   pago(o) {
     /* Sin los días del plazo: Juan sólo quiere ver si es a crédito (30/10/2026) */
+    if (Modelo.porTarjeta(o)) return '<div class="or-pago tarjeta" data-tip="El conductor le pagó con su tarjeta de la empresa: no llega factura">' + Icon('card', '', 10) + 'Tarjeta del operario</div>';
     if (o.formaPago === 'CREDITO') return '<div class="or-pago credito">' + Icon('calendar', '', 10) + 'Crédito</div>';
     if (o.formaPago === 'CONTADO') return '<div class="or-pago contado">' + Icon('cash', '', 10) + 'Contado' + (o.pago && o.pago.contado ? ' · pagada' : '') + '</div>';
     return '';
@@ -6617,7 +6748,7 @@ const AccionesOrden = {
       const quitados = new Set();
       const fac = o.factura || {};
       /* La que se puso solo con su valor, lo corrige aquí mismo, como el número y la fecha */
-      const solo = Modelo.soloValor(o), pagado = !!(o.pago && o.pago.contado);
+      const solo = Modelo.soloValor(o), pagado = Modelo.pagadaSinFactura(o);
       const m = Modal.abrir({
         titulo: 'Corregir la factura', subtitulo: 'Orden ' + esc(Modelo.codigo(o)) + ' · ' + esc(Modelo.nombreProveedor(o)),
         cuerpo: '<div class="row"><div class="field"><label for="cfNum">N.º de la factura</label><input class="inp" id="cfNum" autocomplete="off" value="' + attr(fac.numero || '') + '"></div>' +
@@ -6671,6 +6802,67 @@ const AccionesOrden = {
       };
     });
   },
+  /** «Consignada a la tarjeta del operario» (Juan, 21/11/2026; ver
+      OrdenService.guardarTarjeta): lo que se pagó, la fecha, una nota y el
+      comprobante, si lo hay. La orden queda pagada de una vez. Con la orden ya
+      así, la misma ventana corrige lo que se puso */
+  tarjeta(o) {
+    return new Promise(res => {
+      let hecho = null, nuevos = [];
+      const corrige = Modelo.porTarjeta(o) && o.estado === 'PAGADA', fac = o.factura || {};
+      const m = Modal.abrir({
+        titulo: corrige ? 'Corregir el pago con la tarjeta' : 'Consignada a la tarjeta del operario',
+        subtitulo: 'Orden ' + esc(Modelo.codigo(o)) + ' · ' + esc(Modelo.nombreProveedor(o)),
+        cuerpo: (corrige ? '' : '<p class="fs13 txt-2 mb12">El conductor le pagó con su tarjeta de la empresa, así que no llega factura. La orden queda <b>pagada</b> de una vez.</p>') +
+          '<div class="row"><div class="field" style="flex:0 1 210px"><label for="tjValor">Valor que se pagó</label><input class="inp" id="tjValor" inputmode="numeric" autocomplete="off" placeholder="$ 0" value="' +
+            attr(corrige ? Money.num(fac.valor) : '') + '"></div>' +
+          '<div class="field" style="flex:0 1 180px"><label for="tjFecha">Fecha del pago</label><input class="inp" type="date" id="tjFecha" value="' + attr(corrige ? fac.fecha : Fecha.hoy()) + '"></div></div>' +
+          '<div class="field"><label for="tjNota">Nota <span class="txt-3">(opcional)</span></label><input class="inp" id="tjNota" autocomplete="off" placeholder="Ej.: lo pagó el conductor Pedro Pérez" value="' +
+            attr(corrige ? fac.nota || '' : '') + '"></div>' +
+          '<div class="field" id="tjAdj"><div class="cf-adj-h"><label>Comprobante <span class="txt-3">(opcional: la foto de lo que se consignó)</span></label>' +
+            '<button type="button" class="btn btn-sm" data-adj-subir>' + Icon('upload', '', 12) + 'Adjuntar</button></div><div id="tjAdjLista"></div></div>' +
+          '<div class="fs12 txt-dang" id="tjErr"></div>',
+        pie: '<button class="btn" data-cerrar>Cancelar</button><button class="btn btn-primary" id="tjOk">' + Icon(corrige ? 'check' : 'checkCircle', '', 14) + (corrige ? 'Guardar cambios' : 'Guardar como pagada') + '</button>',
+        alCerrar: () => res(hecho)
+      });
+      const pintar = () => { $('#tjAdjLista', m).innerHTML = nuevos.length ? Adjuntos.html(nuevos.map(Adjuntos.meta), true) : ''; };
+      const cont = $('#tjAdj', m);
+      const adjuntando = Adjuntos.unir(cont, (a, ahorro) => {
+        nuevos.push(a); pintar();
+        if (ahorro) Toast.info('<b>' + esc(a.nombre) + '</b>: ' + esc(ahorro) + '.');
+      });
+      cont.addEventListener('click', e => {
+        const v = e.target.closest('[data-adj-ver]');
+        if (v) { const x = nuevos.find(y => y.id === v.dataset.adjVer); if (x) Adjuntos.ver(Adjuntos.meta(x), nuevos); return; }
+        const q = e.target.closest('[data-adj-quitar]');
+        if (q) { nuevos = nuevos.filter(y => y.id !== q.dataset.adjQuitar); pintar(); }
+      });
+      MoneyInput.unir($('#tjValor', m));
+      /* El aviso se va apenas se corrige lo que faltaba */
+      ['#tjValor', '#tjFecha'].forEach(id => $(id, m).addEventListener('input', e => { e.target.classList.remove('is-err'); $('#tjErr', m).textContent = ''; }));
+      const boton = $('#tjOk', m), texto = boton.innerHTML;
+      boton.onclick = async () => {
+        boton.disabled = true;
+        $('#tjErr', m).textContent = '';
+        $('#tjValor', m).classList.remove('is-err'); $('#tjFecha', m).classList.remove('is-err');
+        try {
+          /* Una foto o un PDF que todavía se está comprimiendo se espera */
+          if (adjuntando.ocupado()) { boton.innerHTML = '<span class="spin"></span>Comprimiendo el adjunto…'; await adjuntando.listo(); }
+          hecho = await OrdenService.guardarTarjeta(Datos.orden(o.id) || o, { valor: $('#tjValor', m).value, fecha: $('#tjFecha', m).value, nota: $('#tjNota', m).value }, nuevos);
+          Modal.cerrar(m, hecho);
+          Toast.ok('Orden <b class="mono">' + esc(Modelo.codigo(hecho)) + '</b> ' + (corrige ? 'corregida.' : 'pagada con la tarjeta del operario: ' + esc(Money.fmt(hecho.total)) + '.'));
+        } catch (e) {
+          if (e instanceof ErrorValidacion) {
+            if (e.errores.valorPagado) $('#tjValor', m).classList.add('is-err');
+            if (e.errores.pagoFecha) $('#tjFecha', m).classList.add('is-err');
+          }
+          $('#tjErr', m).textContent = e instanceof ErrorValidacion ? Object.values(e.errores).join(' ') : e.message;
+          boton.disabled = false;
+          boton.innerHTML = texto;
+        }
+      };
+    });
+  },
   /** Lo hace contabilidad cuando paga la factura */
   marcarPagada(o) {
     return new Promise(res => {
@@ -6703,8 +6895,15 @@ const AccionesOrden = {
       this.registrarFactura(o);
       return null;
     }
+    /* La que se pagó con la tarjeta del operario no pasa por contabilidad: si fue
+       un error, se devuelve a «Esperando cotización» y se hace lo que toque */
+    if (Modelo.porTarjeta(o) && estado === 'CONTABILIDAD') {
+      Toast.info('Esta orden se pagó con la tarjeta del operario: no pasa por contabilidad. Si fue un error, vuélvala a «Esperando cotización».');
+      return null;
+    }
     if (estado === 'PAGADA') return this.marcarPagada(o);
-    const quita = estado === 'ESPERANDO' ? [fac ? 'la factura ' + o.factura.numero : '', o.pago ? 'el pago' : ''].filter(Boolean) : o.pago ? ['el pago'] : [];
+    const quita = Modelo.porTarjeta(o) ? (estado === 'ESPERANDO' ? ['el pago con la tarjeta del operario'] : [])
+      : estado === 'ESPERANDO' ? [fac ? 'la factura ' + o.factura.numero : '', o.pago ? 'el pago' : ''].filter(Boolean) : o.pago ? ['el pago'] : [];
     const ok = await Modal.confirmar({ titulo: 'Cambiar el estado', ok: 'Cambiar',
       mensaje: 'La orden <b>' + esc(Modelo.codigo(o)) + '</b> pasa de «' + esc(ESTADOS[o.estado].t) + '» a «' + esc(ESTADOS[estado].t) + '».' +
         (quita.length ? ' Se quita ' + esc(quita.join(' y ')) + (estado === 'ESPERANDO' && fac ? '; los valores de los artículos se quedan.' : '.') : '') });
@@ -7103,6 +7302,7 @@ const VistaOrdenes = {
   },
   ord(id) { return Datos.orden(id) || HistoricoExcel.orden(id); },
   render(el, params, q) {
+    Mantenimientos.alAbrir();
     const f = this.filtros();
     if (q.estado || q.proveedor || q.equipo || q.origen) {
       Object.assign(f, { q: '', estado: q.estado || '', tipo: '', proveedorId: q.proveedor || '', equipoId: q.equipo || '', desde: '', hasta: '', origen: q.origen || '' });
@@ -7180,7 +7380,7 @@ const VistaOrdenes = {
     let l = fuente.filter(o =>
       (!f.estado || o.estado === f.estado) && (!f.tipo || o.tipo === f.tipo) && (!f.pago || o.formaPago === f.pago) && (!f.proveedorId || o.proveedorId === f.proveedorId) &&
       (!f.equipoId || o.equipoId === f.equipoId) && (!f.desde || o.fecha >= f.desde) && (!f.hasta || o.fecha <= f.hasta) &&
-      (!nq || [o.numero, Modelo.codigo(o), Modelo.nombreProveedor(o), o.concepto, o.referencia, Modelo.nombreEquipo(o), o.factura && o.factura.numero, o.entregaRecibe,
+      (!nq || [o.numero, Modelo.codigo(o), Modelo.nombreProveedor(o), o.concepto, o.referencia, Modelo.nombreEquipo(o), Mantenimientos.de(o), o.factura && o.factura.numero, o.entregaRecibe,
         o.excel && o.excel.hoja, o.excel && o.excel.textoProveedor, ...o.items.map(i => i.descripcion + ' ' + i.observacion)].some(x => Txt.norm(x).includes(nq))));
     const { k, d } = this.orden || { k: 'secuencia', d: -1 };
     const pos = o => o.excel ? '0' + HistoricoExcel.clave(o) : '1' + String(o.secuencia || 0).padStart(7, '0');
@@ -7218,18 +7418,20 @@ const VistaOrdenes = {
       th('proveedor', 'Proveedor') + '<th>Concepto</th><th class="num">Ítems</th>' + th('total', 'Total', 'num') + th('estado', 'Estado') +
       '<th></th></tr></thead><tbody>' +
       vis.map(o => {
-        const eq = Modelo.nombreEquipo(o), q = eq && Datos.equipo(o.equipoId), rem = enRem.get(o.id);
+        const eq = Modelo.nombreEquipo(o), q = eq && Datos.equipo(o.equipoId), rem = enRem.get(o.id), mant = Mantenimientos.de(o);
         return '<tr class="row-click est-' + o.estado + '" data-ir="/orden/' + o.id + '"><td class="mono fw7 t-num nowrap">' + esc(Modelo.codigo(o)) +
           (o.adjuntos && o.adjuntos.length ? ' <span class="adj-ic" data-tip="' + attr(Txt.plural(o.adjuntos.length, 'archivo adjunto', 'archivos adjuntos')) + '">' + Icon('clip', '', 12) + '</span>' : '') +
           (rem ? ' <span class="or-rm" data-tip="' + attr('Se mandó en ' + rem.map(r => RemisionService.codigo(r) + ' (' + ESTADOS_REM[r.estado].t.toLowerCase() + ')').join(', ')) + '">' + Icon('box', '', 12) + '</span>' : '') + '</td>' +
-          '<td class="trunc or-eq" style="max-width:170px" title="' + attr(eq) + '">' + (eq ? Icon(EquipoService.icono(q), '', 13) + esc(eq) : '<span class="txt-3">—</span>') + '</td>' +
+          '<td class="trunc or-eq" style="max-width:170px" title="' + attr(eq) + '">' + (eq ? Icon(EquipoService.icono(q), '', 13) + esc(eq) : '<span class="txt-3">—</span>') +
+          (mant ? '<div class="or-mant" data-tip="' + attr('Mantenimiento de Flota: ' + mant) + '">' + Icon('tool', '', 10) + mant.split(/\s*,\s*/).map(esc).join('<br>') + '</div>' : '') + '</td>' +
           '<td class="nowrap">' + (o.excel && o.excel.sinDia ? o.fecha.slice(5, 7) + '/' + o.fecha.slice(0, 4) : Fecha.corta(o.fecha)) +
           (o.excel || !Modelo.autor(o) ? '' : '<div class="or-autor" title="Hecha por ' + attr(Modelo.autor(o)) + '">' + Icon('user', '', 10) + esc(Modelo.autorCorto(o)) + '</div>') +
           '</td><td>' + Comp.pillTipo(o.tipo) + Comp.pago(o) + '</td>' +
           '<td class="trunc" style="max-width:200px" title="' + attr(Modelo.nombreProveedor(o)) + '">' + esc(Modelo.nombreProveedor(o)) + '</td>' +
           '<td class="trunc" style="max-width:240px" title="' + attr(Modelo.concepto(o)) + '">' + esc(Modelo.concepto(o)) + '</td>' +
           '<td class="num">' + o.items.length + '</td><td class="num fw6">' + (o.excel ? Comp.valorExcel(o) : Comp.dinero(Modelo.valor(o))) +
-          (o.factura && o.factura.valor ? '<div class="fs11 txt-3" data-tip="Valor de la factura del proveedor">fact. ' + esc(o.factura.numero || '') + '</div>' : '') + '</td>' +
+          (Modelo.porTarjeta(o) ? '<div class="fs11 txt-3" data-tip="Lo que se pagó con la tarjeta del operario">sin factura</div>'
+            : o.factura && o.factura.valor ? '<div class="fs11 txt-3" data-tip="Valor de la factura del proveedor">fact. ' + esc(o.factura.numero || '') + '</div>' : '') + '</td>' +
           '<td class="td-estado">' + Comp.selEstado(o) + '</td>' +
           '<td class="nowrap tr"><button class="btn btn-ghost btn-icon btn-sm" data-copiar="' + attr(o.id) + '" data-tip="Copiar como imagen" aria-label="Copiar como imagen">' + Icon('image', '', 13) + '</button>' +
           '<button class="btn btn-ghost btn-icon btn-sm" data-consec="' + attr(o.id) + '" data-tip="Copiar consecutivo y placa" aria-label="Copiar consecutivo">' + Icon('hash', '', 13) + '</button>' +
@@ -7252,13 +7454,14 @@ const VistaOrden = {
       el.innerHTML = Comp.vacio('doc', 'Esa orden no existe', 'Puede que se haya eliminado.', '<a class="btn" href="#/ordenes">Ver las órdenes</a>');
       return;
     }
+    Mantenimientos.alAbrir();
     const prov = Datos.prov(o.proveedorId);
-    const eq = Datos.equipo(o.equipoId);
+    const eq = Datos.equipo(o.equipoId), mant = Mantenimientos.chip(o);
     const recargar = () => Router.resolver(true);
     let h = '<div class="page-head"><div><h1><button class="ph-back" id="odVolver" aria-label="Volver" data-tip="Volver">' + Icon('back', '', 16) + '</button>' +
       esc(TIPOS[o.tipo].t) + ' <span class="mono">N.º ' + esc(Modelo.codigo(o)) + '</span> ' + Comp.selEstado(o) + '</h1>' +
       (eq ? '<div class="or-para">' + Icon(EquipoService.icono(eq), '', 16) + '<span>Para</span><b>' + esc(eq.nombre) + '</b>' +
-        (EquipoService.sub(eq) ? '<small>' + esc(EquipoService.sub(eq)) + '</small>' : '') + '</div>' : '') +
+        (EquipoService.sub(eq) ? '<small>' + esc(EquipoService.sub(eq)) + '</small>' : '') + mant + '</div>' : mant ? '<div class="or-para">' + mant + '</div>' : '') +
       '<div class="ph-sub">' + esc(Fecha.larga(o.fecha)) + ' · ' + esc(Modelo.nombreProveedor(o)) + ' · ' +
       Txt.plural(o.items.length, 'artículo') + (Modelo.autor(o) ? ' · hecha por <b>' + esc(Modelo.autor(o)) + '</b>' : '') + '</div></div><div class="ph-actions">' +
       '<button class="btn" id="odCopiar" data-tip="Para pegarla en WhatsApp o en un correo">' + Icon('image', '', 14) + 'Copiar imagen</button>' +
@@ -7301,11 +7504,16 @@ const VistaOrden = {
       if (b) {
         const destino = b.dataset.paso, actual = Datos.orden(o.id);
         if (destino === 'FACTURA') { AccionesOrden.registrarFactura(actual); return; }
-        const r = destino === 'REACTIVAR' ? await AccionesOrden.reactivar(actual) : destino === 'PAGAR' ? await AccionesOrden.marcarPagada(actual) : null;
+        const r = destino === 'REACTIVAR' ? await AccionesOrden.reactivar(actual) : destino === 'PAGAR' ? await AccionesOrden.marcarPagada(actual)
+          : destino === 'TARJETA' ? await AccionesOrden.tarjeta(actual) : null;
         if (r) recargar();
         return;
       }
-      if (e.target.closest('[data-fact]')) { if (await AccionesOrden.corregirFactura(Datos.orden(o.id))) recargar(); return; }
+      if (e.target.closest('[data-fact]')) {
+        const ac = Datos.orden(o.id);
+        if (await (Modelo.porTarjeta(ac) ? AccionesOrden.tarjeta(ac) : AccionesOrden.corregirFactura(ac))) recargar();
+        return;
+      }
       const fi = e.target.closest('[data-adj-firmar]');
       if (fi) {
         const ac = Datos.orden(o.id), m = ac && (ac.adjuntos || []).find(x => x.id === fi.dataset.adjFirmar);
@@ -7336,10 +7544,13 @@ const VistaOrden = {
   adjuntos(o) {
     const l = o.adjuntos || [];
     const mia = Permiso.puedeOrden(o);
-    /* La factura que se registró, con su lápiz para corregirla (Juan, 30/10/2026) */
-    const fac = o.factura && o.factura.numero ? '<div class="adj-fac">' + Icon('receipt', '', 15) + '<span>Factura <b>' + esc(o.factura.numero) + '</b>' +
+    /* La factura que se registró, con su lápiz para corregirla (Juan, 30/10/2026).
+       La que se pagó con la tarjeta del operario no tiene: el lápiz corrige ese pago */
+    const tj = Modelo.porTarjeta(o);
+    const fac = o.factura && o.factura.numero ? '<div class="adj-fac">' + Icon(tj ? 'card' : 'receipt', '', 15) + '<span>' + (tj ? 'Sin factura: <b>tarjeta del operario</b>' : 'Factura <b>' + esc(o.factura.numero) + '</b>') +
       (o.factura.fecha ? ' · ' + esc(Fecha.corta(o.factura.fecha)) : '') + ' · ' + esc(Money.fmt(Modelo.valor(o))) + '</span>' +
-      (mia && ['CONTABILIDAD', 'PAGADA'].includes(o.estado) ? '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-fact data-tip="Corregir la factura" aria-label="Corregir la factura">' + Icon('edit', '', 13) + '</button>' : '') +
+      (mia && (tj ? o.estado === 'PAGADA' : ['CONTABILIDAD', 'PAGADA'].includes(o.estado)) ? '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-fact data-tip="' +
+        (tj ? 'Corregir el pago con la tarjeta' : 'Corregir la factura') + '" aria-label="' + (tj ? 'Corregir el pago con la tarjeta' : 'Corregir la factura') + '">' + Icon('edit', '', 13) + '</button>' : '') +
       '</div>' : '';
     return '<div class="card" id="odAdj"><div class="card-h"><h3>' + Icon('clip', '', 15) + 'Cotización y soportes</h3><span class="ch-sub">' + (l.length ? Txt.plural(l.length, 'archivo') : 'PDF o fotos') + '</span>' +
       (mia ? '<div class="ch-act"><button type="button" class="btn btn-sm" data-adj-subir>' + Icon('upload', '', 12) + 'Adjuntar</button></div>' : '') + '</div>' +
@@ -7398,16 +7609,23 @@ const VistaOrden = {
       ESPERANDO: ['FACTURA', 'Llegó la factura', 'receipt', 'editar'],
       CONTABILIDAD: ['PAGAR', 'Marcar como pagada', 'checkCircle', 'pagar']
     }[o.estado];
-    let h = '<div class="card"><div class="card-h"><h3>' + Icon('clock', '', 15) + 'Seguimiento</h3><span class="ch-sub">' + esc(ESTADOS[o.estado].ayuda) + '</span></div><div class="card-b"><div class="ruta">';
+    /* La que se pagó con la tarjeta del operario (Juan, 21/11/2026) no pasó por contabilidad */
+    const tj = Modelo.porTarjeta(o);
+    let h = '<div class="card"><div class="card-h"><h3>' + Icon('clock', '', 15) + 'Seguimiento</h3><span class="ch-sub">' +
+      esc(tj && o.estado === 'PAGADA' ? 'Se pagó con la tarjeta del operario: la orden está cerrada.' : ESTADOS[o.estado].ayuda) + '</span></div><div class="card-b"><div class="ruta">';
     RUTA.forEach((e, i) => {
       const u = ultimo(e);
       const cerrada = o.estado === 'PAGADA' && i === actual;
       const cls = o.estado === 'ANULADA' ? (u ? 'hecho' : '') : i < actual || cerrada ? 'hecho' : i === actual ? 'actual' : '';
       h += '<div class="ruta-p ' + cls + '"><div class="ruta-ic">' + Icon(i < actual || cerrada || (o.estado === 'ANULADA' && u) ? 'check' : ESTADOS[e].ic, '', 12) + '</div><div class="ruta-tx"><b>' + esc(ESTADOS[e].t) + '</b>' +
-        '<small>' + (u ? esc(Fecha.stamp(u.en)) + (u.nota && u.nota !== 'Creada' ? ' · ' + esc(u.nota) : '') : (i > actual ? 'Pendiente' : e === 'ESPERANDO' && i < actual ? (o.pago && o.pago.contado ? 'No aplica: se pagó de contado' : 'No aplica: se hizo con la factura') : '')) + '</small>' +
-        (e === 'CONTABILIDAD' && o.factura ? '<small>' + (o.pago && o.pago.contado ? 'Recibo ' : 'Factura ') + esc(o.factura.numero || 's/n') + ' · ' + Money.fmt(Modelo.valor(o)) + '</small>' : '') +
+        '<small>' + (u ? esc(Fecha.stamp(u.en)) + (u.nota && u.nota !== 'Creada' ? ' · ' + esc(u.nota) : '') : (i > actual ? 'Pendiente' : e === 'ESPERANDO' && i < actual ? (o.pago && o.pago.contado ? 'No aplica: se pagó de contado' : 'No aplica: se hizo con la factura')
+          : e === 'CONTABILIDAD' && i < actual && tj ? 'No aplica: no llega factura' : '')) + '</small>' +
+        (e === 'CONTABILIDAD' && o.factura ? '<small>' + (tj ? 'Con la tarjeta del operario' : (o.pago && o.pago.contado ? 'Recibo ' : 'Factura ') + esc(o.factura.numero || 's/n')) + ' · ' + Money.fmt(Modelo.valor(o)) + '</small>' : '') +
         (i === actual && siguiente ? (Permiso.puedeOrden(o) ? si(siguiente[3], '<button class="btn btn-sm btn-primary" data-paso="' + siguiente[0] + '">' + Icon(siguiente[2], '', 12) + esc(siguiente[1]) + '</button>') : '') +
           (siguiente[3] === 'pagar' ? '<small>Lo hace contabilidad cuando paga</small>' : '<small>Con ella se ponen los valores de lo comprado</small>') : '') +
+        /* Cuando no va a llegar factura: el conductor ya le pagó con su tarjeta de la empresa */
+        (i === actual && o.estado === 'ESPERANDO' && Permiso.puedeOrden(o) && Permiso.puede('pagar') ? '<button class="btn btn-sm" data-paso="TARJETA">' + Icon('card', '', 12) +
+          'Consignada a la tarjeta del operario</button><small>Si el conductor le pagó con su tarjeta de la empresa: no llega factura y la orden queda pagada</small>' : '') +
         '</div></div>';
     });
     if (o.estado === 'ANULADA') {
@@ -7421,7 +7639,8 @@ const VistaOrden = {
     if (Modelo.soloValor(o)) {
       return '<div class="card"><div class="card-h"><h3>' + Icon('cash', '', 15) + 'Resumen</h3></div><div class="card-b"><div class="resumen">' +
         '<div class="rs-f rs-tot"><span>Total</span><b>' + Money.fmt(t.total) + '</b></div>' +
-        '<div class="fs11 txt-3">Se puso solo el valor ' + (o.pago && o.pago.contado ? 'pagado' : 'de la factura') + ', sin repartirlo por artículo.</div></div></div></div>';
+        '<div class="fs11 txt-3">' + (Modelo.porTarjeta(o) ? 'Lo que se pagó con la tarjeta del operario, sin repartirlo por artículo.'
+          : 'Se puso solo el valor ' + (o.pago && o.pago.contado ? 'pagado' : 'de la factura') + ', sin repartirlo por artículo.') + '</div></div></div></div>';
     }
     let h = '<div class="card"><div class="card-h"><h3>' + Icon('cash', '', 15) + 'Resumen</h3>' + (t.valorizada ? '' : '<span class="pill p-gray np">Sin valorizar</span>') + '</div><div class="card-b"><div class="resumen">' +
       '<div class="rs-f"><span>' + (o.ivaIncluido ? 'Subtotal sin IVA' : 'Subtotal') + '</span><b>' + Money.fmt(t.subtotal) + '</b></div>' +
@@ -7454,11 +7673,13 @@ const VistaOrden = {
   },
   detalles(o, eq) {
     const fp = o.formaPago === 'CREDITO' ? 'Crédito' + (o.plazoDias ? ' a ' + o.plazoDias + ' días' : '') + (o.cuotas ? ' · ' + o.cuotas + ' cuotas' : '') : 'Contado';
-    const vence = o.formaPago === 'CREDITO' && o.plazoDias && o.factura && o.factura.fecha ? Fecha.sumarDias(o.factura.fecha, o.plazoDias) : '';
+    const tj = Modelo.porTarjeta(o);
+    const vence = !tj && o.formaPago === 'CREDITO' && o.plazoDias && o.factura && o.factura.fecha ? Fecha.sumarDias(o.factura.fecha, o.plazoDias) : '';
     return '<div class="card"><div class="card-h"><h3>' + Icon('list', '', 15) + 'Detalles</h3></div><div class="card-b"><dl class="dl">' +
       '<dt>Hecha por</dt><dd>' + (Modelo.autor(o) ? esc(Modelo.autor(o)) + ' <span class="txt-3">· su cuenta en la plataforma</span>' : '<span class="falta">Sin registro (es de antes de las cuentas)</span>') + '</dd>' +
       '<dt>Tipo</dt><dd>' + esc(TIPOS[o.tipo].t) + '</dd>' +
       '<dt>Equipo o destino</dt><dd>' + (eq ? '<a href="#/ordenes?equipo=' + attr(eq.id) + '">' + esc(eq.nombre) + '</a>' : '<span class="falta">—</span>') + '</dd>' +
+      (Mantenimientos.de(o) ? '<dt>Mantenimiento</dt><dd><span class="mono fw7">' + esc(Mantenimientos.de(o)) + '</span> <span class="txt-3">· en Flota</span></dd>' : '') +
       '<dt>Forma de pago</dt><dd>' + esc(fp) + '</dd>' +
       (vence ? '<dt>Pagar a más tardar</dt><dd>' + esc(Fecha.larga(vence)) + (o.estado === 'CONTABILIDAD' && vence < Fecha.hoy() ? ' <span class="pill p-red">Vencida</span>' : '') + '</dd>' : '') +
       '<dt>Medio de pago</dt><dd>' + (o.medioPago ? esc(MEDIOS_PAGO[o.medioPago]) : '<span class="falta">—</span>') + '</dd>' +
@@ -7466,7 +7687,8 @@ const VistaOrden = {
       (o.entregaRecibe ? '<dt>Recibe</dt><dd>' + esc(o.entregaRecibe) + (o.entregaCedula ? ' · C.C. ' + esc(o.entregaCedula) : '') + '</dd>' : '') +
       (o.referencia ? '<dt>Cotización</dt><dd>' + esc(o.referencia) + '</dd>' : '') +
       '<dt>Solicitante</dt><dd>' + (o.solicitante ? esc(o.solicitante.nombre) + ' <span class="txt-3">· ' + esc(o.solicitante.cargo) + '</span>' : '<span class="falta">—</span>') + '</dd>' +
-      (o.factura ? '<dt>Factura</dt><dd>' + esc(o.factura.numero || 's/n') + ' · ' + esc(Fecha.corta(o.factura.fecha)) + '' + (Permiso.puedeOrden(o) ? ' <button class="link fs12" data-fact>Corregir</button>' : '') + '</dd>' : '') +
+      (o.factura ? '<dt>Factura</dt><dd>' + (tj ? 'No llega: se pagó con la tarjeta del operario' : esc(o.factura.numero || 's/n') + ' · ' + esc(Fecha.corta(o.factura.fecha))) +
+        (Permiso.puedeOrden(o) && (!tj || o.estado === 'PAGADA') ? ' <button class="link fs12" data-fact>Corregir</button>' : '') + '</dd>' : '') +
       (o.pago ? '<dt>Pagada</dt><dd>' + esc(Fecha.larga(o.pago.fecha)) + (o.pago.nota ? ' · ' + esc(o.pago.nota) : '') + '</dd>' : '') +
       (o.plantillaId && Datos.plantilla(o.plantillaId) ? '<dt>Plantilla</dt><dd>' + esc(Datos.plantilla(o.plantillaId).nombre) + '</dd>' : '') +
       '</dl></div></div>';
@@ -7512,8 +7734,9 @@ const VistaOrdenForm = {
     this.o = o; this.el = el; this.editando = !!p.id;
     /* La marca con que estaba en la nube al abrir la hoja: al guardar se mira si alguien la cambió */
     this.version = this.editando ? db.version('ordenes', o.id) : null;
-    /* «Llegó la factura»: la misma hoja, con el número de la factura y los valores */
-    this.modoFactura = this.editando && !!q.factura;
+    /* «Llegó la factura»: la misma hoja, con el número de la factura y los valores.
+       La que se pagó con la tarjeta del operario no tiene factura: se edita como siempre */
+    this.modoFactura = this.editando && !!q.factura && !Modelo.porTarjeta(o);
     /* «Ya se pagó»: sólo vive en la hoja, hasta guardar */
     this.yaPagada = false;
     /* «Poner solo el valor de la factura» y «… el valor pagado» (Juan,
@@ -8066,10 +8289,11 @@ const VistaOrdenForm = {
     /* Con «Poner solo el valor…», el total es ese valor y lo demás no cuenta */
     $('#ofResumen', el).classList.toggle('ht-solo', solo);
     if (solo) {
-      const pagado = s === undefined ? !!(o.pago && o.pago.contado) : !this.modoFactura;
+      const pagado = s === undefined ? Modelo.pagadaSinFactura(o) : !this.modoFactura;
       ['#ofSubV', '#ofRetV', '#ofIcaV', '#ofIvaV', '#ofFleV'].forEach(id => { $(id, el).textContent = '—'; });
       $('#ofTotV', el).textContent = Money.fmt(s === undefined ? t.total : s);
-      $('#ofTotNota', el).textContent = s === undefined ? 'Total = el valor ' + (pagado ? 'pagado' : 'de la factura') + ', sin precios por artículo. Se corrige con el lápiz de la factura, en la orden.'
+      $('#ofTotNota', el).textContent = s === undefined && Modelo.porTarjeta(o) ? 'Total = lo que se pagó con la tarjeta del operario, sin precios por artículo. Se corrige con el lápiz, en la orden.'
+        : s === undefined ? 'Total = el valor ' + (pagado ? 'pagado' : 'de la factura') + ', sin precios por artículo. Se corrige con el lápiz de la factura, en la orden.'
         : 'Total = el valor ' + (pagado ? 'pagado' : 'de la factura') + ' que escribió arriba. Los precios de los artículos pueden quedar en blanco.';
       this.pintarSubItems();
       return;
@@ -10035,7 +10259,7 @@ const Documento = {
     const t = Modelo.totales(o);
     const items = (o.items || []).filter(Modelo.itemValido);
     const filas = Math.max(items.length, (+d.filasMinimas || 0) - (opts.sinAjuste ? 0 : this.vaciasQueSobran(o, opts)));
-    const eq = Datos.equipo(o.equipoId);
+    const eq = Datos.equipo(o.equipoId), mant = Mantenimientos.de(o);
     const num = Modelo.codigo(o, o.numero || Consecutivo.vistaPrevia(o.fecha));
     const saludo = { COMPRA: d.saludoCompra, PEDIDO: d.saludoCompra, SERVICIO: d.saludoServicio, COTIZACION: d.saludoCotizacion }[o.tipo] || '';
     /* La firma de quien la hizo, como está hoy en Configuración (o la del firmante de antes) */
@@ -10057,14 +10281,16 @@ const Documento = {
     if (eq) {
       const detalle = [eq.clase || TIPOS_EQUIPO[eq.tipo], eq.detalle].filter(Boolean).join(' · ');
       h += '<div class="dp-para">' + Icon(EquipoService.icono(eq), '', 24) + '<div class="dp-para-t"><small>Equipo o destino' + (detalle ? ' · ' + esc(detalle) : '') + '</small>' +
-        '<b>' + esc(eq.nombre) + '</b></div>' + (eq.placa ? '<div class="dp-placa">' + esc(eq.placa) + '</div>' : '') + '</div>';
+        '<b>' + esc(eq.nombre) + '</b></div>' +
+        (mant ? '<div class="dp-mant"><small>Mantenimiento</small><b>' + mant.split(/\s*,\s*/).map(esc).join('<br>') + '</b></div>' : '') +
+        (eq.placa ? '<div class="dp-placa">' + esc(eq.placa) + '</div>' : '') + '</div>';
     }
     h += '<div class="dp-sec"><div class="dp-sec-t">Señor(es)</div><div class="dp-fields">' +
       '<div class="dp-f full"><label>Proveedor</label><span class="fuerte">' + esc(f.nombre || '') + '</span></div>' +
       '<div class="dp-f"><label>NIT</label><span>' + esc(f.nit || '') + '</span></div><div class="dp-f"><label>Teléfono</label><span>' + esc(f.telefono || '') + '</span></div>' +
       '<div class="dp-f"><label>Contacto</label><span>' + esc(f.contacto || '') + '</span></div><div class="dp-f"><label>Correo</label><span>' + esc(f.correo || '') + '</span></div>' +
       '<div class="dp-f full ult"><label>Dirección</label><span>' + esc([f.direccion, f.ciudad].filter(Boolean).join(', ')) + '</span></div></div></div>';
-    h += '<div class="dp-asunto"><b>ASUNTO: ' + esc(TIPOS[o.tipo].asunto) + ' N.º ' + esc(num) + '</b>' + (o.referencia ? ' · Ref.: ' + esc(o.referencia) : '') +
+    h += '<div class="dp-asunto"><b>ASUNTO: ' + esc(TIPOS[o.tipo].asunto) + ' N.º ' + esc(num) + '</b>' + (o.referencia ? ' · Ref.: ' + esc(o.referencia) : '') + (mant && !eq ? ' · Mantenimiento: ' + esc(mant) : '') +
       '<br>' + esc(saludo) + ' ' + esc(d.intro) + '</div>';
     /* La columna del descuento sólo sale si algún artículo lo tiene */
     const conDto = items.some(it => Modelo.descuento(it) > 0);
@@ -10287,10 +10513,10 @@ const HojaFlota = {
   },
   /** La huella de la hoja: va en el nombre del archivo. Se guarda mientras no
       cambie la orden, la configuración, el proveedor (si la orden no trae sus
-      datos) ni lo que se imprime del equipo */
+      datos), lo que se imprime del equipo ni el consecutivo de su mantenimiento */
   huella(o) {
     const eq = Datos.equipo(o.equipoId) || {};
-    const k = [Datos.cfg, o.proveedor ? null : Datos.prov(o.proveedorId), [eq.nombre, eq.tipo, eq.clase, eq.detalle, eq.placa].join('|')];
+    const k = [Datos.cfg, o.proveedor ? null : Datos.prov(o.proveedorId), [eq.nombre, eq.tipo, eq.clase, eq.detalle, eq.placa].join('|'), Mantenimientos.de(o)];
     const c = this._cache.get(o);
     if (c && c.k.every((x, i) => x === k[i])) return c.h;
     const s = this.DISENO + '|' + Documento.html(o, { sinAjuste: true, huella: true });
@@ -10320,7 +10546,7 @@ const HojaFlota = {
   /** ¿Revisa todas? El administrador, en un computador, con los vehículos de Flota a la mano */
   revisora() { return Permiso.puede('eliminar') && Flota.disponible && !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches); },
   iniciar() {
-    ['ordenes:cambio', 'configuracion:cambio', 'equipos:cambio', 'proveedores:cambio'].forEach(e => Bus.on(e, () => this.revisar()));
+    ['ordenes:cambio', 'configuracion:cambio', 'equipos:cambio', 'proveedores:cambio', 'mantenimientos:cambio'].forEach(e => Bus.on(e, () => this.revisar()));
     this.revisar(8000);
   },
   /** Después de guardar: las órdenes que se guardaron o se borraron */
@@ -10349,9 +10575,14 @@ const HojaFlota = {
   async _trabajar() {
     if (this._ocupado) return;
     this._ocupado = true;
+    let espera = false;
     try {
       for (;;) {
         if (!this.activa()) { this._pedidas.clear(); break; }
+        /* Mientras no se sepa si las órdenes llevan consecutivo de Flota no se toca
+           ninguna hoja: dos computadores, uno que lo sabe y otro que no, las
+           rehacían una y otra vez. Lo que se pidió queda esperando */
+        if (!Mantenimientos.listo()) { espera = true; break; }
         if (this._pedidas.size) {
           const id = this._pedidas.values().next().value;
           this._pedidas.delete(id);
@@ -10366,7 +10597,8 @@ const HojaFlota = {
       this.revisar(120000);
     } finally {
       this._ocupado = false;
-      if (this._pedidas.size && this.activa()) this._programar(1000);
+      if (espera) this._programar(5000);
+      else if (this._pedidas.size && this.activa()) this._programar(1000);
       else if (this._todasEn) this._programar(this._todasEn - Date.now());
     }
   },
@@ -10472,6 +10704,7 @@ const HojaFlota = {
     if (this._rota) return 'no se pudo comprobar que Flota las vea: avísele a Facturación';
     if (this.disponible === false) return 'falta correr el 214_facturacion_hoja_para_flota.sql en Supabase';
     if (!this.revisora()) return 'las pone al día el computador del administrador';
+    if (!Mantenimientos.listo()) return 'esperando los consecutivos de los mantenimientos de Flota';
     const r = this.resumen;
     if (!r) return 'revisándolas…';
     return (r.alDia === r.van ? '' : r.alDia + ' de ') + Txt.plural(r.van, 'hoja', 'hojas') + ' al día · se hacen solas';
@@ -10644,14 +10877,14 @@ const Exportar = {
   hojaOrdenes(lista) {
     return { nombre: 'Órdenes', titulo: 'Órdenes de compra · ' + Empresa.nombre(), nota: this.sello(),
       columnas: [{ t: 'N.º', ancho: 10 }, { t: 'Fecha', tipo: 'fecha', ancho: 11 }, { t: 'Tipo', ancho: 12 }, { t: 'Estado', ancho: 11 }, { t: 'Proveedor', ancho: 34 },
-        { t: 'NIT', ancho: 15 }, { t: 'Concepto', ancho: 40 }, { t: 'Equipo o destino', ancho: 26 }, { t: 'Ítems', tipo: 'numero', ancho: 7 },
+        { t: 'NIT', ancho: 15 }, { t: 'Concepto', ancho: 40 }, { t: 'Equipo o destino', ancho: 26 }, { t: 'Mantenimiento', ancho: 26 }, { t: 'Ítems', tipo: 'numero', ancho: 7 },
         { t: 'Subtotal', tipo: 'pesos' }, { t: 'Retención', tipo: 'pesos' }, { t: 'ReteICA', tipo: 'pesos' }, { t: 'IVA', tipo: 'pesos' }, { t: 'Flete', tipo: 'pesos' },
         { t: 'Total', tipo: 'pesos' }, { t: 'Valor facturado', tipo: 'pesos' },
         { t: 'Factura N.º', ancho: 13 }, { t: 'Fecha factura', tipo: 'fecha', ancho: 12 }, { t: 'Pagada el', tipo: 'fecha', ancho: 12 }, { t: 'Forma de pago', ancho: 12 }, { t: 'Plazo (días)', tipo: 'numero', ancho: 10 },
         { t: 'Medio de pago', ancho: 13 }, { t: 'Entregar en', ancho: 34 }, { t: 'Recibe', ancho: 22 }, { t: 'Solicitante', ancho: 22 }, { t: 'Referencia', ancho: 18 },
         { t: 'Origen', ancho: 24 }],
       filas: lista.map(o => [Modelo.codigo(o), o.fecha, TIPOS[o.tipo].c, Modelo.estadoTexto(o), Modelo.nombreProveedor(o), (o.proveedor && o.proveedor.nit) || '',
-        Modelo.concepto(o), Modelo.nombreEquipo(o), o.items.length, o.subtotal, o.retencion, o.reteIca || 0, o.iva, o.flete || 0, o.total, o.factura ? o.factura.valor : '',
+        Modelo.concepto(o), Modelo.nombreEquipo(o), Mantenimientos.de(o), o.items.length, o.subtotal, o.retencion, o.reteIca || 0, o.iva, o.flete || 0, o.total, o.factura ? o.factura.valor : '',
         o.factura ? o.factura.numero : '', o.factura ? o.factura.fecha : '', o.pago ? o.pago.fecha : '', FORMAS_PAGO[o.formaPago] || '', o.formaPago === 'CREDITO' ? o.plazoDias : '',
         MEDIOS_PAGO[o.medioPago] || '', o.entregaLugar, o.entregaRecibe, o.solicitante ? o.solicitante.nombre : '', o.referencia,
         o.excel ? 'Excel · hoja ' + o.excel.hoja : 'Plataforma']) };
@@ -10894,6 +11127,7 @@ const Pruebas = {
   historico() { HistoricoExcel.poner(U.clonar(this.HISTORICO)); return HistoricoExcel.lista(); },
   async base() {
     Flota.unidades = new Map();
+    Mantenimientos.mapa = new Map(); Mantenimientos._firma = '[]'; Mantenimientos.estado = 'listo';
     db = new MemoryAdapter();
     await db.init();
     await Datos.cargar();
@@ -10966,6 +11200,7 @@ const Pruebas = {
     const real = { db, cfg: Datos.cfg, cfgs: Datos.cfgs, proveedores: Datos.proveedores, equipos: Datos.crudo('equipos'), ordenes: Datos.crudo('ordenes'),
       plantillas: Datos.crudo('plantillas'), remisiones: Datos.crudo('remisiones'), acceso: Permiso.acceso, historico: HistoricoExcel.crudo(), autores: Autores.mapa,
       empresa: Empresa.activa, disponible: Empresa.disponible, flota: Flota.unidades, conRemisiones: RemisionService.disponible,
+      mantenimientos: { mapa: Mantenimientos.mapa, _firma: Mantenimientos._firma, estado: Mantenimientos.estado },
       favoritos: Favoritos.ids, conFavoritos: Favoritos.disponible };
     /* Las pruebas no ven los nombres de la nube, y empiezan en SINUGRAVAS con las dos empresas */
     Autores.mapa = new Map();
@@ -10999,6 +11234,7 @@ const Pruebas = {
       Empresa.poner(real.empresa);
       Permiso.acceso = real.acceso;
       Flota.unidades = real.flota;
+      Object.assign(Mantenimientos, real.mantenimientos);
       Datos.indexar();
       HistoricoExcel.poner(real.historico);
       Autores.mapa = real.autores;
@@ -11860,6 +12096,55 @@ Pruebas.def('Una compra de contado se registra ya pagada, con su recibo', async 
   Pruebas.cierto(Comp.pago(g).includes('Contado · pagada') && Comp.pago(credito).includes('Crédito</div>'), 'y en la lista se distinguen a simple vista, sin los días del crédito');
   return Modelo.codigo(g) + ' · $ 300.000';
 });
+Pruebas.def('Consignada a la tarjeta del operario: no llega factura y la orden queda pagada de una vez, con lo que se pagó', async ({ p1, e1 }) => {
+  const arreglo = () => [Object.assign(Modelo.itemVacio(), { descripcion: 'Arreglo del freno', cantidad: 1, unidad: 'SERV', valorUnitario: 120000 })];
+  const o = await OrdenService.guardar(Pruebas.orden(p1, { tipo: 'SERVICIO', formaPago: 'CREDITO', plazoDias: 30, items: arreglo() }));
+  Pruebas.cierto(VistaOrden.ruta(o).includes('data-paso="TARJETA"'), 'la que espera tiene el botón, junto a «Llegó la factura»');
+  const e = await Pruebas.falla(() => OrdenService.guardarTarjeta(o, { valor: '', fecha: 'x' }), ErrorValidacion, 'sin valor ni fecha no debía pasar');
+  Pruebas.cierto(e.errores.valorPagado && e.errores.pagoFecha, 'pide lo que se pagó y la fecha');
+  const g = await OrdenService.guardarTarjeta(o, { valor: '150.000', fecha: '2026-11-21', nota: ' lo pagó  Pedro ' }, []);
+  Pruebas.igual([g.numero, g.estado, g.factura.numero, g.factura.tarjeta, g.factura.soloValor, g.factura.valor, g.factura.nota, g.total, g.pago.fecha, g.pago.tarjeta, g.pago.nota, g.historial.length],
+    [o.numero, 'PAGADA', Modelo.TARJETA, true, true, 150000, 'lo pagó Pedro', 150000, '2026-11-21', true, 'Con la tarjeta del operario · lo pagó Pedro', 2],
+    'queda pagada de una vez, sin factura y con lo que se pagó como su total');
+  Pruebas.cierto(/^Consignada a la tarjeta del operario · 21\/11\/2026 · .*150\.000 · lo pagó Pedro$/.test(g.historial[1].nota), 'el historial lo dice: ' + g.historial[1].nota);
+  Pruebas.igual(Analitica.kpis([g]).total, 150000, 'y suma en las estadísticas');
+  const ruta = VistaOrden.ruta(g), det = VistaOrden.detalles(g, e1);
+  Pruebas.cierto(ruta.includes('No aplica: no llega factura') && ruta.includes('Con la tarjeta del operario · ') && !ruta.includes('data-paso="TARJETA"'), 'en el seguimiento, no pasó por contabilidad');
+  Pruebas.cierto(det.includes('No llega: se pagó con la tarjeta del operario') && !det.includes('Pagar a más tardar') && VistaOrden.adjuntos(g).includes('tarjeta del operario') &&
+    VistaOrden.resumen(g).includes('tarjeta del operario') && Comp.pago(g).includes('Tarjeta del operario'), 'los detalles, el resumen y la lista lo dicen, sin plazo para pagar');
+  /* La misma ventana corrige lo que se puso */
+  const espera = AccionesOrden.tarjeta(Datos.orden(g.id));
+  const m = $$('#modals .modal-bd').pop();
+  try {
+    Pruebas.igual([$('#tjValor', m).value, $('#tjFecha', m).value, $('#tjNota', m).value, $('#tjOk', m).textContent.trim()], ['150.000', '2026-11-21', 'lo pagó Pedro', 'Guardar cambios'], 'debía traer lo que se puso');
+    $('#tjValor', m).value = '155.000'; $('#tjNota', m).value = '';
+    $('#tjOk', m).click();
+  } catch (er) { Modal.cerrarTodos(); throw er; }
+  const c = await espera;
+  Pruebas.igual([c.estado, c.total, 'nota' in c.factura, c.pago.nota, c.historial.length, /^Pago con la tarjeta corregido/.test(c.historial[2].nota)],
+    ['PAGADA', 155000, false, 'Con la tarjeta del operario', 3, true], 'corregido en la ventana');
+  Pruebas.igual([await AccionesOrden.cambiar(c, 'CONTABILIDAD'), Datos.orden(c.id).estado], [null, 'PAGADA'], 'no pasa por contabilidad');
+  /* La hoja de la orden se edita como siempre, sin el recuadro de la factura */
+  const div = document.createElement('div');
+  try {
+    VistaOrdenForm.render(div, { id: c.id }, { factura: '1' });
+    Pruebas.cierto(!$('#ofFacCard', div) && $('#ofTotNota', div).textContent.includes('tarjeta del operario'), 'la hoja la deja como está');
+  } finally { Router.sucio = false; Combo.limpiar(); }
+  /* Sólo la que espera, y no el Visualizador */
+  const fac = await OrdenService.guardarFactura(await OrdenService.guardar(Pruebas.orden(p1, { items: arreglo() })), { numero: 'FE-9', fecha: '2026-11-21' });
+  await Pruebas.falla(() => OrdenService.guardarTarjeta(fac, { valor: 1000, fecha: '2026-11-21' }), ErrorValidacion, 'la que ya tiene su factura no');
+  const otra = await OrdenService.guardar(Pruebas.orden(p1, { items: arreglo() }));
+  const antes = Permiso.acceso;
+  try {
+    Permiso.acceso = { id: 'u3', rol: 'consulta', acciones: ['ver'], activo: true };
+    Pruebas.cierto(!VistaOrden.ruta(otra).includes('data-paso="TARJETA"'), 'al Visualizador no le sale el botón');
+    await Pruebas.falla(() => OrdenService.guardarTarjeta(otra, { valor: 1000, fecha: '2026-11-21' }), ErrorDominio, 'ni lo puede hacer');
+  } finally { Permiso.acceso = antes; }
+  /* Si fue un error, al volver a «Esperando cotización» queda como antes */
+  const v = await OrdenService.cambiarEstado(c, 'ESPERANDO', { nota: 'Cambiado a mano', quitarFactura: true, quitarPago: true });
+  Pruebas.igual([v.estado, v.factura, v.pago, v.total, Modelo.porTarjeta(v)], ['ESPERANDO', null, null, o.total, false], 'vuelve a esperar, con el total de sus artículos');
+  return Modelo.codigo(g) + ' · $ 150.000 → $ 155.000';
+});
 Pruebas.def('En la hoja: «Ya se pagó» en las de contado, y la factura se adjunta junto a su número', async ({ p1 }) => {
   const div = document.createElement('div');
   try {
@@ -12432,6 +12717,125 @@ Pruebas.def('Hoja para Flota: al guardar o borrar una orden se pide su hoja; con
     Pruebas.cierto(HojaFlota._todasEn > 0 && !HojaFlota._pedidas.size, 'once a la vez: se revisan todas');
     return 'se pide al guardar y al borrar';
   });
+});
+Pruebas.def('Consecutivo de Flota: sale en la lista, la ficha, la hoja, el buscador y el Excel, y no se guarda con la orden', async ({ p1 }) => {
+  const q = await Pruebas.vehiculo();
+  const o = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: q.id })), otra = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: q.id }));
+  const sin = Documento.html(o);
+  Pruebas.cierto(!sin.includes('dp-mant') && !/mantenimiento/i.test(sin), 'sin consecutivo la hoja sale como siempre');
+  Pruebas.igual(Mantenimientos.poner({ [o.id]: ' MC-2026-0049 ', [otra.id]: '', MALA: 5, NADA: null, LISTA: ['x'] }), true, 'algo cambió');
+  Pruebas.igual([Mantenimientos.de(o), Mantenimientos.de(otra), Mantenimientos.mapa.size], ['MC-2026-0049', '', 1], 'sólo lo que es texto, sin espacios');
+  Pruebas.cierto(Documento.html(o).includes('<div class="dp-mant"><small>Mantenimiento</small><b>MC-2026-0049</b></div><div class="dp-placa">SNW865</div>'), 'en la franja del equipo, antes de la placa');
+  Pruebas.cierto(!Documento.html(otra).includes('dp-mant'), 'la que no lo tiene, no');
+  Pruebas.igual([Mantenimientos.poner({ [o.id]: 'MC-2026-0049, MP-2026-0003' }), Mantenimientos.poner({ [o.id]: 'MC-2026-0049, MP-2026-0003' })], [true, false], 'lo mismo otra vez no es un cambio');
+  Pruebas.cierto(Documento.html(o).includes('<b>MC-2026-0049<br>MP-2026-0003</b>'), 'si está en dos, uno debajo del otro');
+  const suelta = Documento.html(Object.assign(U.clonar(o), { equipoId: '' }));
+  Pruebas.cierto(!suelta.includes('dp-mant') && suelta.includes(' · Mantenimiento: MC-2026-0049, MP-2026-0003'), 'sin equipo, en el asunto');
+  /* La hoja con los dos números sigue cabiendo en una carta */
+  const caja = document.createElement('div');
+  caja.style.cssText = 'position:absolute;left:-30000px;top:0;width:215.9mm';
+  caja.innerHTML = Documento.html(o);
+  document.body.appendChild(caja);
+  let alto;
+  try {
+    const pag = $('.doc-page', caja);
+    pag.style.minHeight = '0'; pag.style.padding = '10mm 12mm 14mm';
+    alto = pag.getBoundingClientRect().height / 3.7795;
+    Pruebas.cierto(alto <= 279.4, 'debía caber en una carta y midió ' + alto.toFixed(1) + ' mm');
+  } finally { caja.remove(); }
+  /* La ficha */
+  Pruebas.cierto(Mantenimientos.chip(o).includes('MC-2026-0049') && Mantenimientos.chip(otra) === '', 'en el encabezado de la orden');
+  Pruebas.cierto(VistaOrden.detalles(o, q).includes('<dt>Mantenimiento</dt>') && !VistaOrden.detalles(otra, q).includes('Mantenimiento'), 'en los detalles');
+  /* El buscador, el filtro y la lista */
+  const hallar = x => (Buscador.resultados(x).find(g => g.t === 'Órdenes') || { items: [] }).items.length;
+  Pruebas.igual([hallar('MP-2026-0003'), hallar('0049'), hallar('mc-2026-0050')], [1, 1, 0], 'el buscador la halla por cualquiera de los dos');
+  const filtros = Prefs.get('filOrd', {});
+  try {
+    Prefs.set('filOrd', { q: 'mp-2026-0003' });
+    Pruebas.igual(VistaOrdenes.lista().map(x => x.id), [o.id], 'el filtro de la lista también');
+    Prefs.set('filOrd', {});
+    const el = document.createElement('div');
+    VistaOrdenes.render(el, {}, {});
+    Pruebas.igual($$('.or-mant', el).map(x => [x.dataset.tip, x.textContent]), [['Mantenimiento de Flota: MC-2026-0049, MP-2026-0003', 'MC-2026-0049MP-2026-0003']], 'en la lista, sólo en la suya, uno por renglón');
+  } finally { Prefs.set('filOrd', filtros); }
+  /* El Excel: una columna más y todas las filas completas */
+  const hj = Exportar.hojaOrdenes([o, otra]), i = hj.columnas.findIndex(c => c.t === 'Mantenimiento');
+  Pruebas.cierto(i > 0 && hj.filas.every(f => f.length === hj.columnas.length), 'el Excel lleva su columna');
+  Pruebas.igual([hj.filas[0][i], hj.filas[1][i], hj.filas[0][i - 1]], ['MC-2026-0049, MP-2026-0003', '', 'SNW865']);
+  /* Es de Flota: no se guarda en la orden, y lo del Excel histórico no lo lleva */
+  const g = await OrdenService.guardar(Object.assign(U.clonar(Datos.orden(o.id)), { concepto: 'Otro concepto' }));
+  Pruebas.cierto(!JSON.stringify(MAPA.fila('ordenes', g)).includes('MC-2026'), 'no se guarda con la orden');
+  Pruebas.igual(Mantenimientos.de({ id: o.id, excel: { hoja: '1' } }), '', 'lo del Excel no lo lleva');
+  return alto.toFixed(1) + ' mm con dos';
+});
+Pruebas.def('Consecutivo de Flota: la hoja que ve Flota lo lleva, y no se toca mientras no haya llegado', async ({ p1 }) => {
+  const q = await Pruebas.vehiculo();
+  const o = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: q.id }));
+  const h = HojaFlota.huella(o);
+  Mantenimientos.poner({ [o.id]: 'MC-2026-0049' });
+  const h2 = HojaFlota.huella(o);
+  Pruebas.cierto(h2 !== h, 'con el consecutivo la hoja es otra');
+  Mantenimientos.poner({ [o.id]: 'MC-2026-0049', OTRA: 'MC-2026-0050' });
+  Pruebas.igual(HojaFlota.huella(o), h2, 'el de otra orden no la cambia');
+  Mantenimientos.poner({});
+  Pruebas.igual(HojaFlota.huella(o), h, 'si se quita el enlace vuelve a ser la de antes');
+  return Pruebas.conHojas(async n => {
+    n.filas = [{ orden_id: o.id, para_flota: true, actualizado: '2026-12-03T15:00:00.000000+00:00', hojas: [] }];
+    Mantenimientos.estado = '';
+    HojaFlota._pedidas.add(o.id);
+    await HojaFlota._trabajar();
+    Pruebas.igual([n.subidas.length, HojaFlota._pedidas.size], [0, 1], 'mientras no se sabe no se sube nada, y lo pedido espera');
+    Pruebas.igual(HojaFlota.texto(), '', 'sin nube no dice nada');
+    Mantenimientos.estado = 'falta';
+    await HojaFlota._trabajar();
+    Pruebas.igual([n.subidas.length, HojaFlota._pedidas.size], [1, 0], 'si en la nube no está la función, se hacen como siempre');
+    n.subidas = [];
+    n.filas = [{ orden_id: o.id, para_flota: true, actualizado: '2026-12-03T15:00:00.000000+00:00', hojas: [{ nombre: 'orden/' + o.id + '/hoja-' + h + '.webp', subida: '2026-12-03T15:00:05.000000+00:00' }] }];
+    Mantenimientos.poner({ [o.id]: 'MC-2026-0049' });
+    HojaFlota._pedidas.add(o.id);
+    await HojaFlota._trabajar();
+    Pruebas.igual(n.subidas, ['orden/' + o.id + '/hoja-' + h2 + '.webp'], 'al llegar el consecutivo se rehace una vez');
+    return 'espera, y se rehace una sola vez';
+  });
+});
+Pruebas.def('Consecutivo de Flota: si la función falta o falla, la página sigue igual, sin el número', async ({ p1 }) => {
+  const o = await OrdenService.guardar(Pruebas.orden(p1));
+  const rpc = Nube.rpc, warn = console.warn, real = { estado: Mantenimientos.estado, mapa: Mantenimientos.mapa, _firma: Mantenimientos._firma, _cuando: Mantenimientos._cuando, _fallo: Mantenimientos._fallo, _faltas: Mantenimientos._faltas };
+  let responde;
+  Nube.rpc = async (nombre, args, op) => {
+    Pruebas.igual([nombre, args, op && op.publico, op && op.leer], ['flota_consecutivos_de_ordenes', {}, true, true], 'como las demás de Flota');
+    if (responde instanceof Error) throw responde;
+    return responde;
+  };
+  const falla = (sql, status) => Object.assign(new Error('prueba'), { sql, status });
+  console.warn = () => {};
+  Object.defineProperty(db, 'nube', { value: true, configurable: true });
+  const M = Mantenimientos;
+  try {
+    Object.assign(M, { estado: '', mapa: new Map(), _firma: '[]', _cuando: 0, _fallo: false, _faltas: 0 });
+    responde = falla('PGRST202', 404);
+    Pruebas.igual([await M.traer(true), M.estado, M.listo(), M._fallo], [false, '', false, true], 'la primera vez no se cree: puede estar cambiándola');
+    Pruebas.igual([await M.traer(), M.estado], [false, ''], 'y no se pregunta otra vez enseguida');
+    Pruebas.igual([await M.traer(true), M.estado, M.listo(), M._fallo, M.de(o)], [false, 'falta', true, false, ''], 'la segunda, no está el 043');
+    Pruebas.igual([await M.traer(), M.estado], [false, 'falta'], 'y ya se pregunta cada cinco minutos');
+    responde = { [o.id]: 'MC-2026-0049' };
+    Pruebas.igual([await M.traer(true), M.estado, M.de(o)], [true, 'listo', 'MC-2026-0049'], 'cuando Flota la tiene, llega');
+    responde = falla('', 500);
+    Pruebas.igual([await M.traer(true), M.estado, M.de(o), M._fallo], [false, 'listo', 'MC-2026-0049', true], 'una falla no borra lo que ya había llegado');
+    responde = falla('PGRST202', 404);
+    Pruebas.igual([await M.traer(true), M.estado, M.de(o)], [false, 'listo', 'MC-2026-0049'], 'ni si la están cambiando');
+    responde = {};
+    Pruebas.igual([await M.traer(true), M.de(o)], [true, ''], 'si se quita el enlace deja de salir');
+    Object.assign(M, { estado: '', mapa: new Map(), _firma: '[]', _cuando: 0, _fallo: false, _faltas: 0 });
+    responde = falla('', 500);
+    Pruebas.igual([await M.traer(true), M.estado, M.listo()], [false, '', false], 'si falla la primera vez no se sabe nada: se espera');
+    responde = {};
+    Pruebas.igual([await M.traer(true), M.estado, M.listo()], [false, 'listo', true], 'y sin ningún consecutivo también se sabe: no hay');
+    Pruebas.igual([M.poner(null), M.poner([1]), M.poner('x'), M.mapa.size], [false, false, false, 0], 'una respuesta rara no rompe nada');
+    return 'falta, llega, falla, se quita';
+  } finally {
+    Nube.rpc = rpc; console.warn = warn; delete db.nube; Object.assign(M, real);
+  }
 });
 Pruebas.def('Hoja para Flota: la imagen es la hoja impresa, al doble, en WebP', async ({ p1 }) => {
   const q = await Pruebas.vehiculo();
@@ -13065,6 +13469,7 @@ const Sincro = {
       try {
         hubo = await Datos.sincronizar();
         if (await Flota.traer()) hubo = true;
+        Mantenimientos.refrescar();
         this.estado = 'ok';
         this.error = null;
         this.ultima = Date.now();
@@ -13235,7 +13640,10 @@ async function arrancar() {
     msg('Revisando la sesión…');
     await Sesion.iniciar();
     msg('Trayendo los datos de la nube…');
-    await Promise.all([Datos.cargar(), HistoricoExcel.cargar(), Autores.traer(true), Empresa.revisar(), Flota.traer(true)]);
+    /* Los consecutivos de los mantenimientos de Flota no hacen esperar: si no
+       alcanzan a llegar ya, se pintan solos cuando lleguen */
+    const consecutivos = Mantenimientos.traer(true).then(c => { if (c && Router.actual()) { Sincro.pendiente = true; Sincro.repintar(); } });
+    await Promise.all([Datos.cargar(), HistoricoExcel.cargar(), Autores.traer(true), Empresa.revisar(), Flota.traer(true), Promise.race([consecutivos, esperar(2500)])]);
     Empresa.iniciar();
     /* Quien administra pone al día lo que llegue de una versión anterior */
     if (Permiso.puede('configurar') && await Semillas.aplicar()) msg('Poniendo al día los datos…');
