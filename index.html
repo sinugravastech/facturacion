@@ -269,6 +269,9 @@ html[data-empresa="SINUGRAVAS"] .topbar{box-shadow:none}
 .ses-botones .btn{flex:1 1 auto;height:36px;justify-content:center}
 .ses-panel{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;font-size:12.5px;font-weight:600;color:var(--accent);text-decoration:none}
 .ses-panel:hover{text-decoration:underline}
+.ses-olvido{display:block;width:max-content;margin:-10px 0 8px auto;padding:4px 0;font-size:12px;font-weight:600;color:var(--accent);text-decoration:none}
+.ses-olvido:hover{text-decoration:underline}
+.ses-olvido:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
 /* En el celular, letra de 16 px en las casillas para que el teléfono no acerque la pantalla al escribir */
 @media (max-width:560px){ .ses .inp{font-size:16px} }
 /* Datos de la versión anterior en este computador, para subirlos a la nube */
@@ -950,6 +953,10 @@ html:has(.modal-bd .ff){overflow:hidden;scrollbar-gutter:stable}
 .or-para .or-para-m svg{color:var(--accent)}
 .or-para .or-para-m:first-child{padding-left:0;border-left:0}
 @media (max-width:640px){.or-para .or-para-m{padding-left:0;border-left:0}}
+.mant-pdf{display:inline;margin:0;padding:3px 0;border:0;background:none;font:inherit;color:inherit;letter-spacing:inherit;cursor:pointer;border-radius:3px;text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px}
+.mant-pdf:hover{color:var(--accent);text-decoration-style:solid}
+.mant-pdf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.or-para-m .mant-sep{color:var(--text-3)}
 .hj-fila.hj-eq .hj-lbl{background:var(--accent-soft);color:var(--accent);font-size:11px}
 .hj-fila.hj-eq .hj-val{background:var(--accent-soft)}
 .hj-eq .hj-campo .inp{height:38px;font-size:15px}
@@ -2005,7 +2012,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.26.0',
+  version: '2.27.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -5616,10 +5623,10 @@ const Mantenimientos = {
   de(o) { return (o && !o.excel && this.mapa.get(o.id)) || ''; },
   /** ¿Ya se sabe si hay números? Mientras tanto no se tocan las hojas que ve Flota */
   listo() { return this.estado !== ''; },
-  /** El ícono y el número, para el encabezado de la orden */
+  /** El ícono y el número, para el encabezado de la orden. Cada número abre su PDF (ver MantPdf) */
   chip(o) {
     const n = this.de(o);
-    return n ? '<em class="or-para-m" style="font-style:normal" data-tip="El mantenimiento de Flota al que pertenece">' + Icon('tool', '', 13) + esc(n) + '</em>' : '';
+    return n ? '<em class="or-para-m" style="font-style:normal">' + Icon('tool', '', 13) + MantPdf.botones(n).join('<span class="mant-sep">, </span>') + '</em>' : '';
   },
   /** Trae los números si pasaron cinco minutos (forzar: ya; si falló, al medio minuto). true si algo cambió */
   traer(forzar) {
@@ -5675,6 +5682,86 @@ const Mantenimientos = {
   /** Al abrir la lista o una orden: lo último, como mucho una vez por minuto */
   alAbrir() { if (Date.now() - this._cuando > this.AL_ABRIR) this.refrescar(true); }
 };
+
+/* El PDF de cada mantenimiento (Juan, 05/12/2026: «que cuando le dé clic en ese
+   consecutivo de mantenimiento, ya sea mantenimiento preventivo o mantenimiento
+   correctivo, se abra el PDF descargable de ese mantenimiento, tal cual como se
+   abre en la plataforma de gestión de flota del área de mantenimiento. Que sea
+   solamente que se abra el PDF»). Cada número es un botón. Aquí no se guarda
+   ningún archivo: Flota avisó que un PDF con fotos pesa varios MB y que el
+   depósito gratis es de 1 GB para todo, y Juan escogió esto en vez de guardar una
+   imagen de cada hoja (06/12/2026: «Como la maqueta»). El clic abre Flota en otra
+   pestaña, directo en el «Ver PDF» de ese mantenimiento y nada más
+   (?pdf=MC-2026-0049), con un pase de un solo uso del Panel de control para quien
+   hace clic, como «Entrar» del Panel. Así el PDF es el de Flota, con sus fotos y
+   adjuntos, y se imprime o se guarda como PDF desde allá. Quien no tiene acceso a
+   Flota no recibe pase, y se le dice.
+   Depende de otros dos: la función panel-usuarios del Panel acepta este origen
+   (sus ORIGENES), y Flota tiene el modo «solo el PDF» (?pdf=, y &volver=1 cuando
+   se abrió en esta misma pestaña). En el banco, nube_fact.py hace de Panel. */
+const MantPdf = {
+  numeros: txt => String(txt || '').split(/\s*,\s*/).filter(Boolean),
+  tipo: n => (/^MP-/i.test(n) ? 'preventivo' : 'correctivo'),
+  /** Cada número, un botón que abre su PDF */
+  botones(txt) {
+    return this.numeros(txt).map(n => '<button type="button" class="mant-pdf" data-mant-pdf="' + attr(n) + '" data-tip="' +
+      attr('Ver el PDF del ' + this.tipo(n) + ' ' + n + ' en Flota') + '">' + esc(n) + '</button>');
+  },
+  _fetch: (url, op) => fetch(url, op),
+  /** La dirección de Flota con el pase después de «#», la que da el Panel de control */
+  async pase() {
+    const tk = await Nube.token();
+    if (!tk) throw Object.assign(new Error('La sesión se cerró.'), { codigo: 'sesion' });
+    const r = await this._fetch(NUBE.url + '/functions/v1/panel-usuarios', { method: 'POST',
+      headers: { apikey: NUBE.llave, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accion: 'pase', modulo: 'flota' }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok && j.url) return j.url;
+    /* 401: el Panel no reconoce la sesión (vencida o cerrada en otro lado) */
+    throw Object.assign(new Error(j.error || 'error ' + r.status), { codigo: r.status === 401 ? 'sesion' : j.error || '', status: r.status });
+  },
+  /** El número va en «?pdf=», antes del pase. «volver»: se abrió en esta misma pestaña, y su «Cerrar» regresa aquí.
+      Sólo una dirección web (http o https): cualquier otra cosa no se abre */
+  direccion(url, n, volver) {
+    const i = String(url).indexOf('#'), u = new URL(i < 0 ? url : url.slice(0, i));
+    if (!/^https?:$/.test(u.protocol)) throw Object.assign(new Error('dirección rara'), { codigo: 'direccion' });
+    u.searchParams.set('pdf', n);
+    if (volver) u.searchParams.set('volver', '1');
+    return u.toString() + (i < 0 ? '' : url.slice(i));
+  },
+  _ir: url => { location.href = url; },
+  mensaje(e, n) {
+    return e && e.codigo === 'sin_pase' ? 'Para ver el PDF de ' + n + ' su cuenta necesita acceso a Flota. Se da en el Panel de control.'
+      : e && e.codigo === 'sesion' ? 'La sesión se cerró. Entre otra vez desde el Panel de control.'
+      : 'No se pudo abrir el PDF de ' + n + ' en Flota. Revise la conexión e intente otra vez.';
+  },
+  /** La pestaña se abre con el clic (si esperara el pase, el navegador la bloquearía) y, con el pase, va a Flota.
+      Si el navegador no deja abrir otra, se abre en esta misma y su «Cerrar» regresa a la orden */
+  abrir(n) {
+    n = String(n || '').trim();
+    if (!n) return;
+    const w = window.open('', '_blank');
+    if (w) {
+      try {
+        w.document.title = n + ' · Flota';
+        w.document.body.innerHTML = '<p style="font:15px/1.5 system-ui,sans-serif;color:#334155;margin:48px 16px;text-align:center">Abriendo el PDF de <b>' + esc(n) + '</b> en Flota…</p>';
+        w.opener = null;
+      } catch (e) { /* sin escribir en ella: igual sigue */ }
+    } else Cargando.on();
+    this.pase().then(url => this.direccion(url, n, !w)).then(
+      dir => { if (w) w.location.replace(dir); else this._ir(dir); },
+      e => {
+        if (w) { try { w.close(); } catch (x) { /* ya estaba cerrada */ } } else Cargando.off();
+        Toast.err(this.mensaje(e, n));
+      });
+  }
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-mant-pdf]');
+  if (!b) return;
+  e.preventDefault();
+  MantPdf.abrir(b.dataset.mantPdf);
+});
 
 /* La tarjeta del equipo en la hoja de la orden (Juan, 31/10/2026: «que salga
    hasta la información… bien bonito… cuando se selecciona un vehículo»). De
@@ -7423,7 +7510,7 @@ const VistaOrdenes = {
           (o.adjuntos && o.adjuntos.length ? ' <span class="adj-ic" data-tip="' + attr(Txt.plural(o.adjuntos.length, 'archivo adjunto', 'archivos adjuntos')) + '">' + Icon('clip', '', 12) + '</span>' : '') +
           (rem ? ' <span class="or-rm" data-tip="' + attr('Se mandó en ' + rem.map(r => RemisionService.codigo(r) + ' (' + ESTADOS_REM[r.estado].t.toLowerCase() + ')').join(', ')) + '">' + Icon('box', '', 12) + '</span>' : '') + '</td>' +
           '<td class="trunc or-eq" style="max-width:170px" title="' + attr(eq) + '">' + (eq ? Icon(EquipoService.icono(q), '', 13) + esc(eq) : '<span class="txt-3">—</span>') +
-          (mant ? '<div class="or-mant" data-tip="' + attr('Mantenimiento de Flota: ' + mant) + '">' + Icon('tool', '', 10) + mant.split(/\s*,\s*/).map(esc).join('<br>') + '</div>' : '') + '</td>' +
+          (mant ? '<div class="or-mant" data-tip="' + attr('Mantenimiento de Flota: ' + mant) + '">' + Icon('tool', '', 10) + MantPdf.botones(mant).join('<br>') + '</div>' : '') + '</td>' +
           '<td class="nowrap">' + (o.excel && o.excel.sinDia ? o.fecha.slice(5, 7) + '/' + o.fecha.slice(0, 4) : Fecha.corta(o.fecha)) +
           (o.excel || !Modelo.autor(o) ? '' : '<div class="or-autor" title="Hecha por ' + attr(Modelo.autor(o)) + '">' + Icon('user', '', 10) + esc(Modelo.autorCorto(o)) + '</div>') +
           '</td><td>' + Comp.pillTipo(o.tipo) + Comp.pago(o) + '</td>' +
@@ -7679,7 +7766,7 @@ const VistaOrden = {
       '<dt>Hecha por</dt><dd>' + (Modelo.autor(o) ? esc(Modelo.autor(o)) + ' <span class="txt-3">· su cuenta en la plataforma</span>' : '<span class="falta">Sin registro (es de antes de las cuentas)</span>') + '</dd>' +
       '<dt>Tipo</dt><dd>' + esc(TIPOS[o.tipo].t) + '</dd>' +
       '<dt>Equipo o destino</dt><dd>' + (eq ? '<a href="#/ordenes?equipo=' + attr(eq.id) + '">' + esc(eq.nombre) + '</a>' : '<span class="falta">—</span>') + '</dd>' +
-      (Mantenimientos.de(o) ? '<dt>Mantenimiento</dt><dd><span class="mono fw7">' + esc(Mantenimientos.de(o)) + '</span> <span class="txt-3">· en Flota</span></dd>' : '') +
+      (Mantenimientos.de(o) ? '<dt>Mantenimiento</dt><dd><span class="mono fw7">' + MantPdf.botones(Mantenimientos.de(o)).join(', ') + '</span> <span class="txt-3">· en Flota, clic para ver su PDF</span></dd>' : '') +
       '<dt>Forma de pago</dt><dd>' + esc(fp) + '</dd>' +
       (vence ? '<dt>Pagar a más tardar</dt><dd>' + esc(Fecha.larga(vence)) + (o.estado === 'CONTABILIDAD' && vence < Fecha.hoy() ? ' <span class="pill p-red">Vencida</span>' : '') + '</dd>' : '') +
       '<dt>Medio de pago</dt><dd>' + (o.medioPago ? esc(MEDIOS_PAGO[o.medioPago]) : '<span class="falta">—</span>') + '</dd>' +
@@ -12837,6 +12924,88 @@ Pruebas.def('Consecutivo de Flota: si la función falta o falla, la página sigu
     Nube.rpc = rpc; console.warn = warn; delete db.nube; Object.assign(M, real);
   }
 });
+Pruebas.def('Entrada: «¿Olvidó su contraseña?» lleva al formulario del Panel, en esta pestaña y sin datos', async () => {
+  const a = Sesion.olvido();
+  Pruebas.cierto(a.includes('href="https://panel.sinugravas.com/#olvido"'), 'al Panel, con #olvido');
+  Pruebas.cierto(a.includes('>¿Olvidó su contraseña?</a>'), 'con su texto');
+  Pruebas.cierto(!/target=|@|\?|&/.test(a.replace('¿Olvidó su contraseña?', '')), 'en esta misma pestaña, sin el correo ni otros datos');
+  return 'enlace al Panel';
+});
+Pruebas.def('PDF del mantenimiento: cada número abre en Flota su «Ver PDF», con un pase del Panel', async ({ p1 }) => {
+  const q = await Pruebas.vehiculo();
+  const o = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: q.id }));
+  Mantenimientos.poner({ [o.id]: 'MC-2026-0049, MP-2026-0003' });
+  const b = MantPdf.botones('MC-2026-0049, MP-2026-0003');
+  Pruebas.igual(b.length, 2, 'un botón por número');
+  Pruebas.cierto(b[0].includes('data-mant-pdf="MC-2026-0049"') && b[1].includes('del preventivo MP-2026-0003'), 'cada uno con el suyo');
+  Pruebas.igual([(Mantenimientos.chip(o).match(/data-mant-pdf=/g) || []).length, (VistaOrden.detalles(o, q).match(/data-mant-pdf=/g) || []).length], [2, 2],
+    'en el encabezado y en los detalles');
+  /* La dirección: la del Panel es https://flota.sinugravas.com, sin barra al final */
+  Pruebas.igual(MantPdf.direccion('https://flota.sinugravas.com#pase=abc', 'MC-2026-0049'), 'https://flota.sinugravas.com/?pdf=MC-2026-0049#pase=abc', 'el número antes del pase');
+  Pruebas.igual(MantPdf.direccion('http://localhost/flota/index.html?x=1#pase=a%2Fb', 'MP-2026-0003', true), 'http://localhost/flota/index.html?x=1&pdf=MP-2026-0003&volver=1#pase=a%2Fb');
+  let rara = null;
+  try { MantPdf.direccion('javascript:alert(1)#pase=x', 'MC-2026-0049'); } catch (e) { rara = e; }
+  Pruebas.cierto(rara && rara.codigo === 'direccion', 'sólo direcciones web');
+  const real = { f: MantPdf._fetch, ir: MantPdf._ir, token: Nube.token, open: window.open, err: Toast.err };
+  const pedidos = [], avisos = [];
+  let resp;
+  try {
+    Nube.token = async () => 'tk';
+    MantPdf._fetch = async (url, op) => { pedidos.push([url, op && op.body, op && op.headers && op.headers.Authorization]); return resp(); };
+    const bien = () => new Response(JSON.stringify({ ok: true, url: 'https://flota.sinugravas.com#pase=xyz' }), { status: 200 });
+    resp = bien;
+    Pruebas.igual(await MantPdf.pase(), 'https://flota.sinugravas.com#pase=xyz');
+    Pruebas.igual(pedidos[0], [NUBE.url + '/functions/v1/panel-usuarios', JSON.stringify({ accion: 'pase', modulo: 'flota' }), 'Bearer tk'],
+      'a la función del Panel, para Flota, con la sesión de quien hace clic');
+    const fallo = async () => { try { await MantPdf.pase(); } catch (e) { return e; } return null; };
+    resp = () => new Response(JSON.stringify({ ok: false, error: 'sin_pase' }), { status: 403 });
+    Pruebas.cierto(MantPdf.mensaje(await fallo(), 'MC-2026-0049').includes('necesita acceso a Flota'), 'sin acceso a Flota se le dice');
+    resp = () => new Response(JSON.stringify({ ok: false, error: 'no_autorizado' }), { status: 401 });
+    Pruebas.cierto(MantPdf.mensaje(await fallo(), 'MC-2026-0049').includes('La sesión se cerró'), 'con la sesión vencida se le dice');
+    Nube.token = async () => null;
+    Pruebas.cierto(MantPdf.mensaje(await fallo(), 'MC-2026-0049').includes('La sesión se cerró'), 'y sin sesión, lo mismo');
+    Nube.token = async () => 'tk';
+    /* El clic: la pestaña se abre ya y, con el pase, va a Flota con el número */
+    const pest = { closed: false, url: null, document: document.implementation.createHTMLDocument(''), location: { replace(u) { pest.url = u; } }, close() { pest.closed = true; } };
+    window.open = () => pest;
+    Toast.err = t => avisos.push(t);
+    resp = bien;
+    const caja = document.createElement('div');
+    caja.innerHTML = b[0];
+    document.body.appendChild(caja);
+    try { caja.firstChild.click(); } finally { caja.remove(); }
+    await esperar(40);
+    Pruebas.igual(pest.url, 'https://flota.sinugravas.com/?pdf=MC-2026-0049#pase=xyz', 'con un clic, a Flota');
+    Pruebas.cierto(pest.document.body.textContent.includes('Abriendo el PDF de MC-2026-0049'), 'mientras tanto dice qué está abriendo');
+    pest.url = null;
+    resp = () => new Response('{}', { status: 500 });
+    MantPdf.abrir('MP-2026-0003');
+    await esperar(40);
+    Pruebas.igual([pest.url, pest.closed, avisos.length], [null, true, 1], 'si falla, se cierra la pestaña y se avisa');
+    pest.closed = false;
+    resp = () => new Response(JSON.stringify({ ok: true, url: 'javascript:alert(1)#pase=x' }), { status: 200 });
+    MantPdf.abrir('MP-2026-0003');
+    await esperar(40);
+    Pruebas.igual([pest.url, pest.closed, avisos.length], [null, true, 2], 'una dirección rara no se abre');
+    /* Si el navegador no deja abrir otra pestaña, se va en esta misma y su «Cerrar» regresa */
+    window.open = () => null;
+    let ido = null;
+    MantPdf._ir = u => { ido = u; };
+    resp = bien;
+    MantPdf.abrir('MP-2026-0003');
+    await esperar(40);
+    Pruebas.igual(ido, 'https://flota.sinugravas.com/?pdf=MP-2026-0003&volver=1#pase=xyz', 'sin otra pestaña, en esta misma');
+    resp = () => new Response(JSON.stringify({ ok: false, error: 'sin_pase' }), { status: 403 });
+    ido = null;
+    MantPdf.abrir('MP-2026-0003');
+    await esperar(40);
+    Pruebas.igual([ido, avisos.length], [null, 3], 'y si no hay pase, se queda aquí y se avisa');
+    Pruebas.cierto(avisos[2].includes('necesita acceso a Flota'), 'con el porqué');
+    return 'botones, pase y pestaña';
+  } finally {
+    MantPdf._fetch = real.f; MantPdf._ir = real.ir; Nube.token = real.token; window.open = real.open; Toast.err = real.err;
+  }
+});
 Pruebas.def('Hoja para Flota: la imagen es la hoja impresa, al doble, en WebP', async ({ p1 }) => {
   const q = await Pruebas.vehiculo();
   const o = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: q.id }));
@@ -13287,6 +13456,13 @@ const Sesion = {
   },
   nota: '<div class="ses-nota">La información está en la nube de SINUGRAVAS y es la misma desde cualquier equipo.<br>' +
     'Se entra con la cuenta de las demás plataformas de la empresa.</div>',
+  /* «¿Olvidó su contraseña?» (Juan, 06/12/2026, pedido por el Panel para los tres
+     módulos): lleva al formulario de recuperación del Panel, en esta misma pestaña.
+     Allá llega el correo y se crea la contraseña nueva, que sirve para todas las
+     plataformas. Solo «#olvido»: ni el correo ni ningún otro dato van en la
+     dirección. La recuperación no se arma aquí: el correo de Supabase solo puede
+     volver al Panel */
+  olvido: () => (PANEL_URL ? '<a class="ses-olvido" href="' + attr(PANEL_URL + '/#olvido') + '">¿Olvidó su contraseña?</a>' : ''),
   /* Pide el correo y la contraseña. Termina cuando hay una sesión válida.
      correo: el de quien estaba trabajando, si la sesión se cayó */
   pedir(aviso, correoFijo) {
@@ -13300,7 +13476,7 @@ const Sesion = {
           '<div class="field"><label for="sesClave">Contraseña</label><div class="ses-clave">' +
             '<input class="inp" id="sesClave" type="password" autocomplete="current-password">' +
             '<button class="ses-ojo" type="button" id="sesOjo" title="Mostrar la contraseña" aria-label="Mostrar la contraseña">' + Icon('eye', '', 15) + '</button>' +
-          '</div></div>' +
+          '</div></div>' + this.olvido() +
           '<div id="sesError"></div>' +
           '<button class="btn btn-primary ses-entrar" type="button" id="sesEntrar">' + Icon('shield', '', 15) + 'Entrar</button>' +
           '<div class="ses-estado" id="sesEstado"><span class="spin"></span>Comprobando el servidor…</div>' +
