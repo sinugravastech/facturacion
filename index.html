@@ -2023,7 +2023,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.28.0',
+  version: '2.29.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -4597,6 +4597,22 @@ const Sello = {
     }
     return { l: !q ? 'PLACA' : q.tipo === 'sede' ? 'DESTINO' : 'EQUIPO', v: q ? Txt.mayus(q.nombre) : '' };
   },
+  /** El renglón de con quién entró en Flota, o null: si el cabezote entró con su
+      tráiler (Juan, 07/12/2026: «no solamente deje en el sello la placa del cabezote,
+      sino también la placa del trailer, explicando que entraron juntos»), TRÁILER y
+      su placa; en la del tráiler, CABEZOTE. Si Flota no manda la placa, la del equipo
+      de la otra orden */
+  pareja(o) {
+    const l = Parejas.partes(o);
+    const v = Array.from(new Set(l.map(q => {
+      if (q.placa) return this.equipo({ placa: q.placa }).v;
+      const e = q.ordenes[0] && EquipoService.porId(q.ordenes[0].equipoId);
+      return e ? this.equipo(e).v : '';
+    }).filter(Boolean)));
+    if (!v.length) return null;
+    const r = new Set(l.map(q => q.rol));
+    return { l: r.size > 1 ? 'CON' : r.has('remolque') ? 'TRÁILER' : 'CABEZOTE', v: v.join(' Y ') };
+  },
   /** La copia sellada, en bytes de PDF. base: la de preparar; d: empresa,
       firma (PNG o null), nombre, equipo ({ l, v }), orden, fecha (dd/mm/aaaa)
       y dónde va: esquina o pos (ver lugar; si no viene, arriba a la derecha) */
@@ -4677,18 +4693,21 @@ const Sello = {
     }
     const [nom, sn] = ajustar(txt(Txt.mayus(d.nombre)).trim(), 4.1, B, c2 - 6);
     if (nom) centro(nom, x0 + c1 + c2 / 2, yt - 31, sn, B);
-    const filas = [[d.equipo.l, d.equipo.v], ['ORDEN', d.orden], ['FECHA', d.fecha]];
-    const xr = x0 + c1 + c2 + 6, disp = W - c1 - c2 - 10, lw = Math.max(...filas.map(([l]) => ancho(l + ' ', 5.1, R)));
+    /* Si el cabezote entró con su tráiler (Juan, 07/12/2026), un renglón más con la placa
+       del otro: los cuatro van un poco más juntos y más pequeños, en la misma franja */
+    const filas = [[d.equipo.l, d.equipo.v]].concat(d.con && d.con.v ? [[d.con.l, d.con.v]] : [], [['ORDEN', d.orden], ['FECHA', d.fecha]]);
+    const cuatro = filas.length > 3, tl = cuatro ? 4.7 : 5.1;
+    const xr = x0 + c1 + c2 + 6, disp = W - c1 - c2 - 10, lw = Math.max(...filas.map(([l]) => ancho(txt(l) + ' ', tl, R)));
     filas.forEach(([l, v], i) => {
-      const py = yt - 12.5 - i * 8.2, val = txt(v || '—');
+      const py = yt - (cuatro ? 9.6 + i * 7.1 : 12.5 + i * 8.2), val = txt(v || '—');
       /* El nombre largo de un equipo sin placa o de un destino va solo, con todo el ancho */
       if (i === 0 && l !== 'PLACA' && ancho(val, 4, B) > disp - lw) {
-        const [x, s] = ajustar(val, 5.1, B, disp);
+        const [x, s] = ajustar(val, tl, B, disp);
         t(x, xr, py, s, B);
         return;
       }
-      const [x, s] = ajustar(val, 5.1, B, disp - lw);
-      t(l, xr, py, 5.1, R);
+      const [x, s] = ajustar(val, tl, B, disp - lw);
+      t(txt(l), xr, py, tl, R);
       t(x, xr + lw, py, s, B);
     });
     pag.pushOperators(L.popGraphicsState());
@@ -5770,7 +5789,7 @@ const Parejas = {
     const g = new Map();
     p.con.forEach(id => {
       const x = this.mapa.get(id), rol = x ? x.rol : p.rol === 'remolque' ? 'camion' : 'remolque', placa = (x && x.placa) || '', k = rol + '|' + placa;
-      if (!g.has(k)) g.set(k, { quien: (rol === 'remolque' ? 'el tráiler' : 'el cabezote') + (placa ? ' ' + placa : ''), ordenes: [] });
+      if (!g.has(k)) g.set(k, { quien: (rol === 'remolque' ? 'el tráiler' : 'el cabezote') + (placa ? ' ' + placa : ''), rol, placa, ordenes: [] });
       const b = Datos.orden(id);
       if (b) g.get(k).ordenes.push(b);
     });
@@ -5838,6 +5857,11 @@ const Parejas = {
       if (antes || despues) cls.set(o.id, antes && despues ? ' par-m' : antes ? ' par-b' : ' par-a');
     });
     return cls;
+  },
+  /** De quién son las que vinieron con lo que se buscó: «del tráiler», «del cabezote» o «del cabezote y el tráiler» */
+  deQuien(ids) {
+    const r = new Set([...ids].map(id => (this.mapa.get(id) || {}).rol));
+    return r.size === 1 && r.has('remolque') ? 'del tráiler' : r.size === 1 && r.has('camion') ? 'del cabezote' : 'del cabezote y el tráiler';
   }
 };
 
@@ -7259,7 +7283,7 @@ const FirmarFactura = {
   async abrir(o, a, alFirmar) {
     const yo = Firmas.mia(), ver = (yo && Firmas.impresa(yo)) || {};
     const firmante = Txt.mayus(ver.nombre || Permiso.quien()).trim();
-    const q = EquipoService.porId(o.equipoId), eq = Sello.equipo(q), orden = Modelo.codigo(o);
+    const q = EquipoService.porId(o.equipoId), eq = Sello.equipo(q), con = Sello.pareja(o), orden = Modelo.codigo(o);
     const nombre = String(a.nombre || 'Factura').replace(/\.[a-z0-9]{2,5}$/i, '') + ' - firmada.pdf';
     const comparte = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] })); } catch (e) { return false; } })();
     /* La hoja se pinta una vez, sin el sello (pagina), y el sello solo va encima:
@@ -7276,6 +7300,8 @@ const FirmarFactura = {
           Object.keys(Sello.ESQUINAS).map(k => '<button type="button" data-esq="' + k + '" aria-pressed="' + (k === lugar.esquina) + '"' + (k === lugar.esquina ? ' class="on"' : '') + '>' +
             Icon('esq-' + k, '', 15) + esc(Sello.ESQUINAS[k]) + '</button>').join('') + '</div></div>' +
         '<div class="ff-d"><span class="l">' + esc(eq.l.charAt(0) + eq.l.slice(1).toLowerCase()) + '</span><b>' + esc(eq.v || '—') + '</b></div>' +
+        (con ? '<div class="ff-d"><span class="l">' + esc(con.l.charAt(0) + con.l.slice(1).toLowerCase()) + '</span><b>' + esc(con.v) + '</b>' +
+          '<span class="txt-3 fs12">· entraron juntos en Flota</span></div>' : '') +
         '<div class="ff-d"><span class="l">Orden</span><b class="mono">' + esc(orden) + '</b></div>' +
         '<div class="field"><label for="ffFecha">Fecha de la firma</label><input class="inp" type="date" id="ffFecha" value="' + attr(Fecha.hoy()) + '"></div>' +
         '<div class="ff-d"><span class="l">Firma</span><span>' + esc([firmante || 'Sin nombre', ver.cargo].filter(Boolean).join(' · ')) + '</span></div>' +
@@ -7336,7 +7362,7 @@ const FirmarFactura = {
     };
     hacer = async () => {
       const n = ++vez, f = Fecha.valida(fecha.value) ? fecha.value : Fecha.hoy(), l = lugar;
-      const d = { empresa: Empresa.nombre(Empresa.de(o)), firma, nombre: firmante, equipo: eq, orden, fecha: Fecha.corta(f) };
+      const d = { empresa: Empresa.nombre(Empresa.de(o)), firma, nombre: firmante, equipo: eq, con, orden, fecha: Fecha.corta(f) };
       botones().forEach(b => { b.disabled = true; });
       try {
         pagina = await (paginaP = paginaP || Sello.hoja(base.bytes, caja.clientWidth));
@@ -7623,11 +7649,28 @@ const VistaOrdenes = {
     const nq = Txt.norm(f.q);
     /* El histórico del Excel va detrás de las órdenes de la plataforma, por su número; no tiene estado */
     const fuente = (f.origen === 'excel' ? [] : Datos.ordenes).concat(f.origen === 'plataforma' || f.estado ? [] : HistoricoExcel.lista());
-    let l = fuente.filter(o =>
-      (!f.estado || o.estado === f.estado) && (!f.tipo || o.tipo === f.tipo) && (!f.pago || o.formaPago === f.pago) && (!f.proveedorId || o.proveedorId === f.proveedorId) &&
-      (!f.equipoId || o.equipoId === f.equipoId) && (!f.desde || o.fecha >= f.desde) && (!f.hasta || o.fecha <= f.hasta) &&
+    /* Lo que no es del vehículo ni de la búsqueda: estado, tipo, pago, proveedor y fechas */
+    const resto = o => (!f.estado || o.estado === f.estado) && (!f.tipo || o.tipo === f.tipo) && (!f.pago || o.formaPago === f.pago) &&
+      (!f.proveedorId || o.proveedorId === f.proveedorId) && (!f.desde || o.fecha >= f.desde) && (!f.hasta || o.fecha <= f.hasta);
+    let l = fuente.filter(o => resto(o) && (!f.equipoId || o.equipoId === f.equipoId) &&
       (!nq || [o.numero, Modelo.codigo(o), Modelo.nombreProveedor(o), o.concepto, o.referencia, Modelo.nombreEquipo(o), Mantenimientos.de(o), o.factura && o.factura.numero, o.entregaRecibe,
         o.excel && o.excel.hoja, o.excel && o.excel.textoProveedor, ...o.items.map(i => i.descripcion + ' ' + i.observacion)].some(x => Txt.norm(x).includes(nq))));
+    /* Al buscar o al filtrar por equipo, cada orden trae las que entraron con ella en Flota
+       (Juan, 07/12/2026, del cabezote y su tráiler: «Sí, que las traiga»). Los demás
+       filtros también valen para ellas. Se ven unidas, pero no suman: los totales siguen
+       siendo sólo los de lo que se buscó */
+    const traidas = new Set();
+    if (nq || f.equipoId) {
+      const ya = new Set(l.map(o => o.id)), mas = [];
+      l.forEach(o => {
+        const p = Parejas.de(o);
+        if (p) p.con.forEach(id => {
+          const b = !ya.has(id) && Datos.orden(id);
+          if (b && resto(b)) { ya.add(id); traidas.add(id); mas.push(b); }
+        });
+      });
+      l = l.concat(mas);
+    }
     const { k, d } = this.orden || { k: 'secuencia', d: -1 };
     const pos = o => o.excel ? '0' + HistoricoExcel.clave(o) : '1' + String(o.secuencia || 0).padStart(7, '0');
     const val = {
@@ -7635,20 +7678,24 @@ const VistaOrdenes = {
       total: o => Modelo.valor(o), estado: o => RUTA.indexOf(o.estado)
     }[k] || pos;
     l.sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'string' ? x.localeCompare(y, 'es') : x - y) * d; });
-    /* Las del cabezote y su tráiler, una al lado de la otra (ver Parejas) */
-    return Parejas.juntar(l);
+    /* Las del cabezote y su tráiler, una al lado de la otra (ver Parejas). «traidas»: las
+       que vinieron con lo que se buscó */
+    const r = Parejas.juntar(l);
+    r.traidas = traidas;
+    return r;
   },
   pintar(el) {
     const l = this.lista();
     const porPag = Prefs.get('filas', 25);
     const paginas = Math.max(1, Math.ceil(l.length / porPag));
     if (this.pag > paginas) this.pag = paginas;
-    const vis = l.slice((this.pag - 1) * porPag, this.pag * porPag), par = Parejas.clases(vis);
-    const k = Analitica.kpis(l.filter(o => !o.excel));
-    const nEx = l.filter(o => o.excel).length;
+    const vis = l.slice((this.pag - 1) * porPag, this.pag * porPag), par = Parejas.clases(vis), tr = l.traidas || new Set();
+    const k = Analitica.kpis(l.filter(o => !o.excel && !tr.has(o.id)));
+    const nEx = l.filter(o => o.excel).length, deQuien = Parejas.deQuien(tr);
     $('#orSub', el).innerHTML = Txt.plural(l.length, 'orden', 'órdenes') + ' · Total ' + Money.redondo(k.total) +
       ' · ' + (k.sinFactura + k.porPagar) + ' abiertas' + (k.sinValor ? ' · ' + k.sinValor + ' sin valorizar' : '') +
-      (nEx ? ' · <span data-tip="Copiadas del Excel: se consultan, pero no suman">' + nEx + ' del Excel</span>' : '');
+      (nEx ? ' · <span data-tip="Copiadas del Excel: se consultan, pero no suman">' + nEx + ' del Excel</span>' : '') +
+      (tr.size ? ' · <span data-tip="Entraron en Flota con lo que usted buscó: se ven unidas, pero no suman">' + tr.size + ' ' + deQuien + ', no ' + (tr.size === 1 ? 'suma' : 'suman') + '</span>' : '');
     const th = (key, t, cls) => '<th class="sortable' + (cls ? ' ' + cls : '') + (this.orden.k === key ? ' sorted' : '') + '" data-sort="' + key + '">' + t +
       '<span class="sarrow">' + (this.orden.k === key ? (this.orden.d > 0 ? '▲' : '▼') : '▾') + '</span></th>';
     if (!l.length) {
@@ -7666,7 +7713,7 @@ const VistaOrdenes = {
       '<th></th></tr></thead><tbody>' +
       vis.map(o => {
         const eq = Modelo.nombreEquipo(o), q = eq && Datos.equipo(o.equipoId), rem = enRem.get(o.id), mant = Mantenimientos.de(o), pj = Parejas.texto(o);
-        return '<tr class="row-click est-' + o.estado + (par.get(o.id) || '') + '" data-ir="/orden/' + o.id + '"><td class="mono fw7 t-num nowrap">' + esc(Modelo.codigo(o)) +
+        return '<tr class="row-click est-' + o.estado + (par.get(o.id) || '') + (tr.has(o.id) ? ' or-traida' : '') + '" data-ir="/orden/' + o.id + '"><td class="mono fw7 t-num nowrap">' + esc(Modelo.codigo(o)) +
           (o.adjuntos && o.adjuntos.length ? ' <span class="adj-ic" data-tip="' + attr(Txt.plural(o.adjuntos.length, 'archivo adjunto', 'archivos adjuntos')) + '">' + Icon('clip', '', 12) + '</span>' : '') +
           (rem ? ' <span class="or-rm" data-tip="' + attr('Se mandó en ' + rem.map(r => RemisionService.codigo(r) + ' (' + ESTADOS_REM[r.estado].t.toLowerCase() + ')').join(', ')) + '">' + Icon('box', '', 12) + '</span>' : '') + '</td>' +
           '<td class="trunc or-eq" style="max-width:170px" title="' + attr(eq) + '">' + (eq ? Icon(EquipoService.icono(q), '', 13) + esc(eq) : '<span class="txt-3">—</span>') +
@@ -7677,9 +7724,10 @@ const VistaOrdenes = {
           '</td><td>' + Comp.pillTipo(o.tipo) + Comp.pago(o) + '</td>' +
           '<td class="trunc" style="max-width:200px" title="' + attr(Modelo.nombreProveedor(o)) + '">' + esc(Modelo.nombreProveedor(o)) + '</td>' +
           '<td class="trunc" style="max-width:240px" title="' + attr(Modelo.concepto(o)) + '">' + esc(Modelo.concepto(o)) + '</td>' +
-          '<td class="num">' + o.items.length + '</td><td class="num fw6">' + (o.excel ? Comp.valorExcel(o) : Comp.dinero(Modelo.valor(o))) +
+          '<td class="num">' + o.items.length + '</td><td class="num fw6' + (tr.has(o.id) ? ' txt-3' : '') + '">' + (o.excel ? Comp.valorExcel(o) : Comp.dinero(Modelo.valor(o))) +
           (Modelo.porTarjeta(o) ? '<div class="fs11 txt-3" data-tip="Lo que se pagó con la tarjeta del operario">sin factura</div>'
-            : o.factura && o.factura.valor ? '<div class="fs11 txt-3" data-tip="Valor de la factura del proveedor">fact. ' + esc(o.factura.numero || '') + '</div>' : '') + '</td>' +
+            : o.factura && o.factura.valor ? '<div class="fs11 txt-3" data-tip="Valor de la factura del proveedor">fact. ' + esc(o.factura.numero || '') + '</div>' : '') +
+          (tr.has(o.id) ? '<div class="fs11 txt-3" data-tip="Se ve porque entró en Flota con lo que usted buscó. No suma en el total.">no suma</div>' : '') + '</td>' +
           '<td class="td-estado">' + Comp.selEstado(o) + '</td>' +
           '<td class="nowrap tr"><button class="btn btn-ghost btn-icon btn-sm" data-copiar="' + attr(o.id) + '" data-tip="Copiar como imagen" aria-label="Copiar como imagen">' + Icon('image', '', 13) + '</button>' +
           '<button class="btn btn-ghost btn-icon btn-sm" data-consec="' + attr(o.id) + '" data-tip="Copiar consecutivo y placa" aria-label="Copiar consecutivo">' + Icon('hash', '', 13) + '</button>' +
@@ -7687,7 +7735,7 @@ const VistaOrdenes = {
           (AccionesOrden.opciones(o).length ? '<button class="btn btn-ghost btn-icon btn-sm" data-mas="' + attr(o.id) + '" data-tip="Más acciones" aria-label="Más acciones">' + Icon('more', '', 14) + '</button>'
             : '<span class="btn-icon btn-sm" style="display:inline-block" aria-hidden="true"></span>') + '</td></tr>';
       }).join('') + '</tbody>' +
-      '<tfoot><tr><td colspan="7">Total de lo filtrado (sin anuladas, cotizaciones ni el Excel)</td><td class="num">' + Money.redondo(k.total) + '</td><td colspan="2"></td></tr></tfoot></table>';
+      '<tfoot><tr><td colspan="7">Total de lo filtrado (sin anuladas, cotizaciones' + (tr.size ? ', el Excel ni las ' + deQuien : ' ni el Excel') + ')</td><td class="num">' + Money.redondo(k.total) + '</td><td colspan="2"></td></tr></tfoot></table>';
     $('#orPager', el).innerHTML = Comp.pager(l.length, this.pag, porPag, 'ordenes');
   }
 };
@@ -13124,10 +13172,11 @@ Pruebas.def('Cabezote y tráiler: en la lista salen juntas con su línea, y cada
     const fila = o => $('tr[data-ir="/orden/' + o.id + '"]', el);
     Pruebas.igual([c, a, b, x, sola].map(o => ['par-a', 'par-m', 'par-b'].find(k => fila(o).classList.contains(k)) || ''), ['par-a', 'par-m', 'par-b', '', ''], 'con su línea: arriba, en medio y abajo');
     Pruebas.igual([a, b, x].map(o => ($('.or-par', fila(o)) || {}).textContent || ''), ['con el tráiler R79319', 'con el cabezote JYN 162', ''], 'y con quién entró, debajo del equipo');
-    /* Si el filtro deja una sola, sin línea, pero dice con quién entró */
+    /* Buscando una, trae la del tráiler que entró con ella (no la otra del cabezote): unidas, y la traída no suma */
     Prefs.set('filOrd', { q: Modelo.codigo(a) });
     VistaOrdenes.render(el, {}, {});
-    Pruebas.igual([fila(a).className.includes('par-'), $('.or-par', fila(a)).textContent], [false, 'con el tráiler R79319'], 'sola en la lista: sin línea');
+    Pruebas.igual([fila(a).classList.contains('par-a'), fila(b).classList.contains('par-b'), Boolean(fila(c)), $('.or-par', fila(a)).textContent, $('.num.fw6', fila(b)).textContent.includes('no suma')],
+      [true, true, false, 'con el tráiler R79319', true], 'buscando una, trae la del otro lado');
     /* Por otra columna también van juntas */
     Prefs.set('filOrd', {});
     VistaOrdenes.orden = { k: 'secuencia', d: 1 };
@@ -13175,6 +13224,96 @@ Pruebas.def('Cabezote y tráiler: si falta el 046 o falla, la página sigue igua
     Pruebas.igual([P.poner(null), P.poner([1]), P.poner('x'), P.mapa.size], [false, false, false, 0], 'una respuesta rara no rompe nada');
     return 'falta, llega, falla, se quita';
   } finally { Nube.rpc = rpc; console.warn = warn; delete db.nube; Object.assign(P, real); }
+});
+Pruebas.def('Cabezote y tráiler: al buscar o filtrar por el equipo, trae las del otro lado, unidas y sin sumar', async ({ p1, p2 }) => {
+  const cab = await Pruebas.vehiculo();
+  const tra = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'R79319', tipo: 'remolque', placa: 'R79319' }));
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'COMPRA' }));
+  const b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id, tipo: 'COMPRA' }));
+  const t2 = await OrdenService.guardar(Pruebas.orden(p2, { equipoId: tra.id, tipo: 'SERVICIO' }));
+  /* a, del cabezote, entró con b y t2, del tráiler */
+  Parejas.poner({
+    [a.id]: { con: [b.id, t2.id], rol: 'camion', placa: 'SNW 865' },
+    [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' },
+    [t2.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' }
+  });
+  const total = l => Money.redondo(Analitica.kpis(l).total);
+  const filtros = Prefs.get('filOrd', {}), ordOrd = Prefs.get('ordOrd', { k: 'secuencia', d: -1 }), orden = VistaOrdenes.orden;
+  const el = document.createElement('div'), fila = o => $('tr[data-ir="/orden/' + o.id + '"]', el);
+  const ver = f => { Prefs.set('filOrd', f); VistaOrdenes.render(el, {}, {}); return VistaOrdenes.lista(); };
+  const sub = () => $('#orSub', el).textContent, pie = () => $('tfoot', el).textContent;
+  try {
+    Prefs.set('ordOrd', { k: 'secuencia', d: -1 });
+    VistaOrdenes.orden = { k: 'secuencia', d: -1 };
+    /* Por el equipo del cabezote: las dos del tráiler vienen debajo, unidas, y no suman */
+    let l = ver({ equipoId: cab.id });
+    Pruebas.igual([l.map(o => o.id), [...l.traidas].sort()], [[a.id, t2.id, b.id], [b.id, t2.id].sort()], 'por el equipo del cabezote: trae las del tráiler, debajo');
+    Pruebas.igual([a, t2, b].map(o => ['par-a', 'par-m', 'par-b'].find(k => fila(o).classList.contains(k)) || ''), ['par-a', 'par-m', 'par-b'], 'unidas por la línea');
+    Pruebas.igual([a, b, t2].map(o => fila(o).textContent.includes('no suma')), [false, true, true], 'las traídas dicen que no suman');
+    Pruebas.cierto(sub().includes('3 órdenes · Total ' + total([a])) && sub().includes('2 del tráiler, no suman'), 'arriba, el total es sólo el del cabezote');
+    Pruebas.cierto(pie().includes('ni las del tráiler') && pie().includes(total([a])) && total([a]) !== total([a, b, t2]), 'abajo también');
+    /* Por el equipo del tráiler: trae la del cabezote, arriba */
+    l = ver({ equipoId: tra.id });
+    Pruebas.igual([l.map(o => o.id), [...l.traidas]], [[a.id, t2.id, b.id], [a.id]], 'por el equipo del tráiler: trae la del cabezote, arriba');
+    Pruebas.cierto(sub().includes('Total ' + total([b, t2])) && sub().includes('1 del cabezote, no suma'), 'y suma sólo lo del tráiler');
+    /* Buscando, igual */
+    l = ver({ q: Modelo.codigo(a) });
+    Pruebas.igual([l.map(o => o.id), l.traidas.size], [[a.id, t2.id, b.id], 2], 'buscando la del cabezote: lo mismo');
+    /* Los demás filtros también valen para las que se traen */
+    l = ver({ equipoId: cab.id, tipo: 'COMPRA' });
+    Pruebas.igual(l.map(o => o.id), [a.id, b.id], 'la de servicio no viene si se piden las de compra');
+    /* Si coinciden todas, todas suman */
+    l = ver({ q: 'Filtro de aceite' });
+    Pruebas.igual([l.traidas.size, sub().includes('no suma')], [0, false], 'si coinciden todas, no se trae ninguna');
+    /* Sin búsqueda ni equipo no se trae nada: sola, sin línea, pero dice con quién entró */
+    l = ver({ proveedorId: p2.id });
+    Pruebas.igual([l.map(o => o.id), l.traidas.size, fila(t2).className.includes('par-'), $('.or-par', fila(t2)).textContent], [[t2.id], 0, false, 'con el cabezote SNW 865'],
+      'por proveedor no se trae nada');
+  } finally { Prefs.set('filOrd', filtros); Prefs.set('ordOrd', ordOrd); VistaOrdenes.orden = orden; }
+  return 'trae las del otro lado, unidas y sin sumar';
+});
+Pruebas.def('Firmar: si el cabezote entró con su tráiler, el sello lleva las dos placas, en la misma franja', async ({ p1 }) => {
+  const cab = await Pruebas.vehiculo();
+  const tra = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'Tráiler de prueba', tipo: 'remolque', placa: 'r79319' }));
+  const sola = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id }));
+  /* Flota manda la placa del cabezote; la del tráiler no, y se toma la de su equipo */
+  const par = async (a, b) => Parejas.poner({ [a.id]: { con: [b.id], rol: 'camion', placa: 'SNW865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: '' } });
+  const libs = await Pruebas.conLibrerias();
+  const pdf = async () => {
+    if (!libs) return null;
+    const L = await Compresor.lib(), doc = await L.PDFDocument.create();
+    doc.addPage([612, 792]).drawText('FACTURA ELECTRONICA', { x: 72, y: 700, size: 12 });
+    return Adjuntos.preparar(new File([await doc.save()], 'FE-7001.pdf', { type: 'application/pdf' }));
+  };
+  const f = await pdf();
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO', adjuntos: f ? [Adjuntos.meta(f)] : [] }), f ? [f] : []);
+  const b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id, tipo: 'SERVICIO' }));
+  await par(a, b);
+  Pruebas.igual([Sello.pareja(a), Sello.pareja(b), Sello.pareja(sola)], [{ l: 'TRÁILER', v: 'R79319' }, { l: 'CABEZOTE', v: 'SNW 865' }, null],
+    'la placa del otro; si Flota no la manda, la de su equipo; sin pareja, nada');
+  if (!libs) return 'sin internet: sólo las placas';
+  /* En el sello: cuatro renglones, uno debajo del otro, dentro de la franja de 1,3 cm */
+  const L = await Compresor.lib(), doc = await L.PDFDocument.create();
+  doc.addPage([612, 792]).drawText('FACTURA ELECTRONICA', { x: 72, y: 700, size: 12 });
+  const base = await Sello.preparar(new Blob([await doc.save()], { type: 'application/pdf' }), 'application/pdf');
+  const d = { empresa: 'SINUGRAVAS S.A.S.', firma: null, nombre: 'Juan', equipo: Sello.equipo(cab), con: Sello.pareja(a), orden: Modelo.codigo(a), fecha: '07/12/2026' };
+  const t = await Pruebas.textos(await Sello.sellar(base, d), 1);
+  ['APROBADO', 'PLACASNW865', 'TRÁILERR79319', 'ORDEN' + Modelo.codigo(a), 'FECHA07/12/2026'].forEach(x => Pruebas.cierto(t.junto.includes(x), 'debía decir ' + x + ': ' + t.junto.slice(0, 90)));
+  const y = ['PLACA', 'TRÁILER', 'ORDEN', 'FECHA'].map(x => (t.items.find(i => i.s.trim() === x) || {}).y);
+  Pruebas.cierto(y.every((v, i) => v > 7 + 4 && v < 7 + Sello.H - 2 && (!i || v - y[i - 1] > 6)), 'cuatro renglones dentro de la franja: ' + y.map(v => Math.round(v * 10) / 10).join(', '));
+  /* Sin pareja, el de siempre: tres renglones, en su sitio */
+  const t3 = await Pruebas.textos(await Sello.sellar(base, Object.assign({}, d, { con: null })), 1);
+  Pruebas.cierto(!t3.junto.includes('TRÁILER') && Math.abs(t3.items.find(i => i.s.trim() === 'PLACA').y - (7 + 12.5)) < 0.6, 'sin pareja, como siempre');
+  /* En la ventana de «Firmar» también se ve */
+  const espera = FirmarFactura.abrir(a, a.adjuntos[0]);
+  const m = $$('#modals .modal-bd').pop();
+  try {
+    await Pruebas.hasta(() => !$('#ffDescargar', m).disabled || ($('#ffPrev .ff-msg', m) && !$('#ffPrev .spin', m)), 30000);
+    Pruebas.cierto(!$('#ffDescargar', m).disabled, 'debía quedar lista: ' + $('#ffPrev', m).textContent);
+    Pruebas.cierto($('.ff', m).textContent.includes('SNW 865') && $('.ff', m).textContent.includes('TráilerR79319· entraron juntos en Flota'), 'la ventana dice las dos placas: ' + $('.ff', m).textContent.slice(0, 160));
+  } finally { Modal.cerrarTodos(); }
+  await espera;
+  return 'PLACA SNW 865 · TRÁILER R79319: ' + y.map(v => Math.round(v * 10) / 10).join(', ');
 });
 Pruebas.def('Entrada: «¿Olvidó su contraseña?» lleva al formulario del Panel, en esta pestaña y sin datos', async () => {
   const a = Sesion.olvido();
