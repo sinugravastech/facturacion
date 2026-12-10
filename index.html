@@ -1074,6 +1074,23 @@ table.tbl tr.fav-fin > td{border-bottom:2px solid var(--border-strong)}
 .field>label.fac-solo-chk,.fac-solo-chk{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
 .fac-solo-chk input{margin:0;width:14px;height:14px;accent-color:var(--accent);flex:0 0 auto}
 .fac-solo .hint{margin-top:9px}
+/* «Misma factura para el tráiler y el cabezote» (Juan, 07/12/2026): la palomita, y cómo se reparte el total */
+.mf-caja{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:0 0 14px;padding:10px 12px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--accent-soft)}
+.mf-chk{display:flex;align-items:flex-start;gap:8px;flex:1 1 320px;min-width:0;cursor:pointer;user-select:none}
+.mf-chk input{margin:2px 0 0;width:15px;height:15px;accent-color:var(--accent);flex:0 0 auto}
+.mf-chk b{display:block;font-size:13px;font-weight:650;color:var(--accent)}
+.mf-chk small{display:block;margin-top:2px;font-size:12px;color:var(--text-2)}
+.mf-con{display:flex;align-items:center;gap:8px;flex:0 1 auto;font-size:12px;color:var(--text-2)}
+.mf-con select{width:auto;max-width:360px}
+.field>label.fac-total{white-space:nowrap}
+.mf-rep{margin:2px 0 10px;padding:10px 0 0;border-top:1px dashed var(--border-strong)}
+.mf-rep-h{margin:0 0 6px;font-size:12px;font-weight:650;color:var(--text-2)}
+.mf-rep .field{flex:0 1 280px}
+.mf-rep .field>label .txt-3{font-weight:400}
+.adj-misma,.cf-misma{display:flex;align-items:flex-start;gap:6px;border-radius:var(--radius-sm);font-size:12px;color:var(--text-2)}
+.adj-misma{margin:-2px 0 8px;padding:6px 10px;background:var(--surface-2)}
+.cf-misma{margin:0 0 12px;padding:8px 10px;background:var(--accent-soft);font-size:12.5px;color:var(--text)}
+.adj-misma>svg,.cf-misma>svg{color:var(--accent);flex:0 0 auto;margin-top:2px}
 .hj-pagada #ofPgValor{width:130px}
 .hj-tot.ht-solo .ht-l .inp,.hj-tot.ht-solo .ht-chk{opacity:.45}
 #ofFacCard.adj-sobre{outline:2px dashed var(--accent);outline-offset:-6px;border-radius:var(--radius)}
@@ -2023,7 +2040,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.29.0',
+  version: '2.30.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -4760,8 +4777,10 @@ const Adjuntos = {
   },
   /** «comprimido de 2,4 MB a 1,7 MB» si el PDF bajó de peso, o nada */
   ahorro(file, a) { return a.tipo === 'application/pdf' && a.tamano < file.size * 0.97 ? 'comprimido de ' + this.peso(file.size) + ' a ' + this.peso(a.tamano) : ''; },
-  /** Lo que queda en la orden. «firmada»: que se firmó con «Firmar» (ver FirmarFactura) */
-  meta(a) { return Object.assign({ id: a.id, nombre: a.nombre, tipo: a.tipo, tamano: a.tamano, en: a.en }, a.firmada ? { firmada: U.clonar(a.firmada) } : {}); },
+  /** Lo que queda en la orden. «firmada»: que se firmó con «Firmar» (ver FirmarFactura).
+      «grupo»: la factura que llegó para dos órdenes (ver MismaFactura) queda en
+      las dos, una copia en cada una, y las dos copias llevan el mismo grupo */
+  meta(a) { return Object.assign({ id: a.id, nombre: a.nombre, tipo: a.tipo, tamano: a.tamano, en: a.en }, a.grupo ? { grupo: a.grupo } : {}, a.firmada ? { firmada: U.clonar(a.firmada) } : {}); },
   peso(n) { return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; },
   /** firmar: con el botón «Firmar» en los PDF y las fotos */
   html(lista, editable, firmar) {
@@ -4944,6 +4963,26 @@ const OrdenService = {
       el pago, la anulación) sale de la orden como está ahora en la nube: otra
       persona pudo pagarla mientras tanto, y eso no se pisa. */
   async guardar(entrada, nuevos, nota, opts) {
+    const { o, previo, prov, ops } = this.preparar(entrada, nuevos, nota, opts);
+    for (let intento = 1; ; intento++) {
+      if (!previo) { o.secuencia = Consecutivo.libre(); o.numero = Modelo.numero(o.secuencia, o.fecha); }
+      try {
+        await Datos.lote(ops.concat(this.escribir(o, previo, prov)));
+        break;
+      } catch (e) {
+        /* Otra persona guardó una orden con ese número al mismo tiempo: se traen
+           las órdenes nuevas y esta toma el siguiente */
+        if (previo || e.codigo !== 'NUMERO_TOMADO' || intento >= 4) throw e;
+        await Datos.sincronizar();
+      }
+    }
+    return Datos.orden(o.id);
+  },
+  /** Todo lo de guardar menos guardar: la orden lista (revisada, con sus totales
+      y su historial) y lo que se guarda con ella (sus archivos, el equipo que
+      llega de Flota, la plantilla). Así dos órdenes se guardan en un solo lote
+      (ver guardarFacturaMisma) */
+  preparar(entrada, nuevos, nota, opts) {
     Permiso.exigir('editar');
     opts = opts || {};
     const o = U.clonar(entrada);
@@ -5007,25 +5046,18 @@ const OrdenService = {
     }
     const antes = previo ? previo.adjuntos || [] : [];
     nuevos = (nuevos || []).filter(a => a.datos);
-    /* Que se firmó sólo lo cambia «Firmar»: se toma de como está guardado */
+    /* Que se firmó sólo lo cambia «Firmar»: se toma de como está guardado. Igual
+       el grupo de la misma factura en dos órdenes (ver MismaFactura) */
     o.adjuntos = (o.adjuntos || []).filter(a => antes.some(x => x.id === a.id) || nuevos.some(x => x.id === a.id))
-      .map(a => Adjuntos.meta(Object.assign({}, a, { firmada: (antes.find(x => x.id === a.id) || {}).firmada })));
+      .map(a => { const v = antes.find(x => x.id === a.id) || {}; return Adjuntos.meta(Object.assign({}, a, { firmada: v.firmada, grupo: a.grupo || v.grupo })); });
     nuevos.filter(a => o.adjuntos.some(x => x.id === a.id)).forEach(a => comunes.push({ col: 'adjuntos', tipo: 'put', doc: Object.assign({ ordenId: o.id }, a) }));
     antes.filter(a => !o.adjuntos.some(x => x.id === a.id)).forEach(a => comunes.push({ col: 'adjuntos', tipo: 'del', id: a.id }));
-    for (let intento = 1; ; intento++) {
-      if (!previo) { o.secuencia = Consecutivo.libre(); o.numero = Modelo.numero(o.secuencia, o.fecha); }
-      try {
-        await Datos.lote(comunes.concat([{ col: 'ordenes', tipo: 'put', doc: o },
-          Datos.evento(previo ? 'editar' : 'crear', 'orden', o.id, o.numero + (o.empresa !== 'SINUGRAVAS' ? ' ' + o.empresa : '') + ' · ' + (prov ? prov.nombre : ''))]));
-        break;
-      } catch (e) {
-        /* Otra persona guardó una orden con ese número al mismo tiempo: se traen
-           las órdenes nuevas y esta toma el siguiente */
-        if (previo || e.codigo !== 'NUMERO_TOMADO' || intento >= 4) throw e;
-        await Datos.sincronizar();
-      }
-    }
-    return Datos.orden(o.id);
+    return { o, previo, prov, ops: comunes };
+  },
+  /** La orden y su renglón en la actividad */
+  escribir(o, previo, prov) {
+    return [{ col: 'ordenes', tipo: 'put', doc: o },
+      Datos.evento(previo ? 'editar' : 'crear', 'orden', o.id, o.numero + (o.empresa !== 'SINUGRAVAS' ? ' ' + o.empresa : '') + ' · ' + (prov ? prov.nombre : ''))];
   },
   /** Llegó la factura: su número, su fecha y los valores de lo comprado. La orden pasa a contabilidad.
       factura.soloValor y factura.valor: «Poner solo el valor de la factura»
@@ -5051,10 +5083,66 @@ const OrdenService = {
     const llega = ahora.estado === 'ESPERANDO';
     o.factura = Object.assign({}, ahora.factura, { numero, fecha: factura.fecha });
     if (solo) Object.assign(o.factura, { soloValor: true, valor }); else delete o.factura.soloValor;
-    /* Una factura de verdad ya no es «sin factura» */
+    /* Una factura de verdad ya no es «sin factura». La que llega sola no es la de otra orden */
     delete o.factura.tarjeta; delete o.factura.nota;
-    return this.guardar(o, nuevos, (llega ? 'Llegó la factura ' : 'Factura corregida: ') + numero + (solo ? ' · solo su valor, ' + Money.fmt(valor) : ''),
-      { estado: llega ? 'CONTABILIDAD' : ahora.estado, factura: true });
+    if (llega) delete o.factura.misma;
+    const nota = (llega ? 'Llegó la factura ' : 'Factura corregida: ') + numero + (solo ? ' · solo su valor, ' + Money.fmt(valor) : '');
+    const opts = { estado: llega ? 'CONTABILIDAD' : ahora.estado, factura: true };
+    /* La misma factura del cabezote y el tráiler (ver MismaFactura): el número y
+       la fecha que se corrigen en una se corrigen también en la otra, en el mismo
+       lote. El valor es el de cada una */
+    const otra = !llega && MismaFactura.otra(ahora);
+    if (otra && Permiso.puedeOrden(otra) && (otra.factura.numero !== numero || otra.factura.fecha !== factura.fecha)) {
+      const b = U.clonar(otra);
+      b.factura = Object.assign({}, b.factura, { numero, fecha: factura.fecha });
+      const pa = this.preparar(o, nuevos, nota, opts);
+      const pb = this.preparar(b, [], 'Factura corregida: ' + numero + ' · la misma de la ' + Modelo.codigo(ahora), { factura: true });
+      await Datos.lote(pa.ops.concat(pb.ops, this.escribir(pa.o, pa.previo, pa.prov), this.escribir(pb.o, pb.previo, pb.prov)));
+      return Datos.orden(o.id);
+    }
+    return this.guardar(o, nuevos, nota, opts);
+  },
+  /** «Misma factura para el tráiler y el cabezote» (ver MismaFactura): la que
+      llegó para dos órdenes que entraron juntas en Flota. f: numero, fecha,
+      total, con (la otra orden) y las dos partes: mia (la de esta) y otra. Cada
+      una pasa a contabilidad con su parte como el valor de su factura, como con
+      «Poner solo el valor de la factura», y las dos van en un solo lote: quedan
+      las dos o ninguna. Los archivos que se adjuntaron con la factura quedan
+      también en la otra, una copia en cada una, del mismo grupo: al firmar una,
+      se firma la otra */
+  async guardarFacturaMisma(entrada, f, nuevos) {
+    Permiso.exigir('editar');
+    const o = U.clonar(entrada), ahora = this.actual(o);
+    const numero = String(f.numero || '').trim(), total = Money.parse(f.total), mia = Money.parse(f.mia), suya = Money.parse(f.otra);
+    const e = {};
+    if (!numero) e.factura = 'Escriba el número de la factura.';
+    if (!Fecha.valida(f.fecha)) e.facturaFecha = 'Revise la fecha de la factura.';
+    if (!(total > 0)) e.valorFactura = 'Escriba el valor total de la factura, el de los dos.';
+    else if (!(mia > 0) || !(suya > 0)) e.reparto = 'Cada orden tiene que quedar con una parte del total.';
+    else if (Money.cent(mia + suya) !== total) e.reparto = 'Las dos partes tienen que sumar el total de la factura, ' + Money.fmt(total) + '.';
+    if (Object.keys(e).length) throw new ErrorValidacion(e);
+    if (!o.id || ahora.estado !== 'ESPERANDO') throw new ErrorDominio('Esta orden ya no está esperando la factura.');
+    const b0 = MismaFactura.candidatas(ahora).find(x => x.id === f.con);
+    if (!b0) throw new ErrorDominio('La otra orden ya no puede llevar esta factura: ya tiene la suya, ya no está esperando o usted no la puede cambiar. Guarde esta sin la palomita.');
+    const b = U.clonar(b0);
+    /* Los archivos que se adjuntaron con la factura, y su copia para la otra */
+    const mios = (nuevos || []).filter(a => a.datos && (o.adjuntos || []).some(x => x.id === a.id)).map(a => Object.assign({}, a, { grupo: a.id }));
+    const copias = mios.map(a => Object.assign({}, a, { id: ID() }));
+    o.adjuntos = (o.adjuntos || []).map(a => (mios.some(x => x.id === a.id) ? Object.assign({}, a, { grupo: a.id }) : a));
+    b.adjuntos = (b.adjuntos || []).concat(copias.map(Adjuntos.meta));
+    const poner = (x, otra, parte) => {
+      x.factura = Object.assign({}, x.factura, { numero, fecha: f.fecha, soloValor: true, valor: parte, misma: { con: otra.id, rol: MismaFactura.esTrailer(x) ? 'remolque' : 'camion' } });
+      delete x.factura.tarjeta; delete x.factura.nota;
+      return 'Llegó la factura ' + numero + ' · la misma ' + MismaFactura.de(otra) + ', ' + Modelo.codigo(otra) + ' · entre las dos ' + Money.fmt(total) + ', a esta ' + Money.fmt(parte);
+    };
+    const pa = this.preparar(o, mios, poner(o, b, mia), { estado: 'CONTABILIDAD', factura: true });
+    let pb;
+    try { pb = this.preparar(b, copias, poner(b, o, suya), { estado: 'CONTABILIDAD', factura: true }); } catch (x) {
+      if (!(x instanceof ErrorValidacion)) throw x;
+      throw new ErrorDominio('A la orden ' + Modelo.codigo(b) + ' ' + MismaFactura.de(b) + ' le falta algo: ' + Object.values(x.errores).join(' ') + ' Ábrala, corríjala y vuelva a esta.');
+    }
+    await Datos.lote(pa.ops.concat(pb.ops, this.escribir(pa.o, pa.previo, pa.prov), this.escribir(pb.o, pb.previo, pb.prov)));
+    return Datos.orden(o.id);
   },
   /** De contado y ya pagada (Juan, 30/10/2026): lo que se paga en efectivo al
       momento, como el arreglo de una carpa, queda con su recibo como pagada, sin
@@ -5175,7 +5263,14 @@ const OrdenService = {
     a.firmada = Object.assign({ fecha, en: Fecha.ahora() }, Sello.lugar(lugar));
     const por = Permiso.quien();
     if (por) a.firmada.por = por;
-    await Datos.lote([{ col: 'ordenes', tipo: 'put', doc: n }, Datos.evento('firmar', 'orden', n.id, n.numero + ' · ' + a.nombre + ' · ' + Fecha.corta(fecha))]);
+    const ops = [{ col: 'ordenes', tipo: 'put', doc: n }, Datos.evento('firmar', 'orden', n.id, n.numero + ' · ' + a.nombre + ' · ' + Fecha.corta(fecha))];
+    /* La misma factura del cabezote y el tráiler: su copia en la otra orden queda firmada igual */
+    const c = MismaFactura.copia(n, a);
+    if (c) {
+      c.a.firmada = U.clonar(a.firmada);
+      ops.push({ col: 'ordenes', tipo: 'put', doc: c.o }, Datos.evento('firmar', 'orden', c.o.id, c.o.numero + ' · ' + c.a.nombre + ' · ' + Fecha.corta(fecha) + ' · la misma factura de la ' + Modelo.codigo(n)));
+    }
+    await Datos.lote(ops);
     return Datos.orden(n.id);
   },
   ultimaDe(proveedorId, exceptoId) {
@@ -5862,6 +5957,74 @@ const Parejas = {
   deQuien(ids) {
     const r = new Set([...ids].map(id => (this.mapa.get(id) || {}).rol));
     return r.size === 1 && r.has('remolque') ? 'del tráiler' : r.size === 1 && r.has('camion') ? 'del cabezote' : 'del cabezote y el tráiler';
+  }
+};
+
+/* La misma factura para el cabezote y su tráiler (Juan, 07/12/2026: «en el
+   correo tengo que llegó una sola factura con el valor del trailer y el valor
+   del cabezote»). Si la orden entró con su pareja en Flota (ver Parejas) y la
+   del otro vehículo también espera la factura, en «Llegó la factura» sale la
+   palomita «Misma factura para el tráiler y el cabezote», y en la orden un
+   segundo botón que la abre ya puesta: el número, la fecha y el valor total se
+   escriben una vez y pasan a las dos órdenes. El total se reparte solo y cada
+   una queda con su parte como el valor de su factura (como con «Poner solo el
+   valor de la factura»): Flota ve cada valor en su vehículo. Cada factura dice
+   cuál es la otra: factura.misma = { con, rol de la suya } */
+const MismaFactura = {
+  /** Las órdenes del otro vehículo que pueden llevar la misma factura que o: las
+      que se ven, de su misma empresa, que también esperan la suya y que quien
+      está puede cambiar, primero las de su mismo proveedor. o también tiene que
+      estar esperándola */
+  candidatas(o) {
+    const p = Parejas.de(o);
+    if (!p || !o.id || o.estado !== 'ESPERANDO' || Modelo.porTarjeta(o)) return [];
+    return p.con.map(id => Datos.orden(id)).filter(b => b && !b.excel && b.estado === 'ESPERANDO' && !Modelo.porTarjeta(b) && !(b.factura && b.factura.numero) &&
+      Empresa.de(b) === Empresa.de(o) && Permiso.puedeOrden(b))
+      .sort((x, y) => (y.proveedorId === o.proveedorId) - (x.proveedorId === o.proveedorId) || (x.secuencia || 0) - (y.secuencia || 0));
+  },
+  /** ¿Es la del tráiler? Lo dice Flota o, si no, lo que quedó con la factura */
+  esTrailer(o) {
+    const p = Parejas.de(o);
+    return p ? p.rol === 'remolque' : !!(o && o.factura && o.factura.misma && o.factura.misma.rol === 'remolque');
+  },
+  /** La placa del vehículo de la orden: la que manda Flota o la de su equipo */
+  placa(o) {
+    const p = Parejas.de(o), q = o && EquipoService.porId(o.equipoId);
+    return p && p.placa ? Sello.equipo({ placa: p.placa }).v : q && q.placa ? Sello.equipo(q).v : '';
+  },
+  /** «del tráiler R79319» o «del cabezote SNW 865» */
+  de(o) { const p = this.placa(o); return (this.esTrailer(o) ? 'del tráiler' : 'del cabezote') + (p ? ' ' + p : ''); },
+  /** «Tráiler R79319» o «Cabezote SNW 865» */
+  vehiculo(o) { const p = this.placa(o); return (this.esTrailer(o) ? 'Tráiler' : 'Cabezote') + (p ? ' ' + p : ''); },
+  /** El total en dos: como los valores que ya tenían las dos órdenes (si la
+      factura vale lo mismo que las dos juntas, cada una queda con el suyo) o, si
+      alguna no tenía, mitad y mitad. Lo del tráiler va en pesos enteros y lo que
+      sobre (el peso impar, los centavos), para el cabezote */
+  repartir(total, cab, tra) {
+    total = Money.parse(total); cab = Money.parse(cab); tra = Money.parse(tra);
+    if (!(total > 0)) return { cab: 0, tra: 0 };
+    const suma = Money.cent(cab + tra);
+    const t = !(cab > 0 && tra > 0) ? Math.floor(total / 2) : suma === total ? tra : Math.floor(total * tra / suma + 1e-6);
+    return { cab: Money.cent(total - t), tra: t };
+  },
+  /** La otra orden de esta misma factura, mientras las dos lo sigan diciendo y no esté anulada */
+  otra(o) {
+    const id = o && o.factura && o.factura.misma && o.factura.misma.con, b = id && Datos.orden(id);
+    return b && b.estado !== 'ANULADA' && b.factura && b.factura.misma && b.factura.misma.con === o.id && b.factura.numero === o.factura.numero ? b : null;
+  },
+  /** La copia del archivo a en la otra orden de la misma factura, para firmarla con él: { o, a } de la otra, listas para cambiar */
+  copia(o, a) {
+    const b = a && a.grupo && this.otra(o);
+    if (!b || !Permiso.puedeOrden(b)) return null;
+    const c = U.clonar(b), x = (c.adjuntos || []).find(y => y.grupo === a.grupo && y.id !== a.id);
+    return x ? { o: c, a: x } : null;
+  },
+  /** En la orden, debajo de su factura: cuál es la otra y cuánto suman las dos */
+  html(o) {
+    const b = this.otra(o);
+    if (!b) return '';
+    return '<div class="adj-misma">' + Icon('link', '', 13) + '<span>La misma factura de la orden <a class="mono fw7" href="#/orden/' + attr(b.id) + '">' + esc(Modelo.codigo(b)) + '</a> ' +
+      esc(this.de(b)) + ', con ' + esc(Money.fmt(Modelo.valor(b))) + '. Entre las dos, <b>' + esc(Money.fmt(Money.cent(Modelo.valor(o) + Modelo.valor(b)))) + '</b>.</span></div>';
   }
 };
 
@@ -7018,12 +7181,16 @@ const AccionesOrden = {
       const fac = o.factura || {};
       /* La que se puso solo con su valor, lo corrige aquí mismo, como el número y la fecha */
       const solo = Modelo.soloValor(o), pagado = Modelo.pagadaSinFactura(o);
+      /* La misma factura de otra orden (ver MismaFactura): el número y la fecha se corrigen en las dos */
+      const otra = MismaFactura.otra(o), ambas = !!otra && Permiso.puedeOrden(otra);
       const m = Modal.abrir({
         titulo: 'Corregir la factura', subtitulo: 'Orden ' + esc(Modelo.codigo(o)) + ' · ' + esc(Modelo.nombreProveedor(o)),
         cuerpo: '<div class="row"><div class="field"><label for="cfNum">N.º de la factura</label><input class="inp" id="cfNum" autocomplete="off" value="' + attr(fac.numero || '') + '"></div>' +
           '<div class="field" style="flex:0 1 180px"><label for="cfFecha">Fecha de la factura</label><input class="inp" type="date" id="cfFecha" value="' + attr(fac.fecha || '') + '"></div>' +
-          (solo ? '<div class="field" style="flex:0 1 190px"><label for="cfValor">' + (pagado ? 'Valor pagado' : 'Valor de la factura') + '</label><input class="inp" id="cfValor" autocomplete="off" value="' +
+          (solo ? '<div class="field" style="flex:0 1 190px"><label for="cfValor">' + (pagado ? 'Valor pagado' : otra ? 'Valor de esta orden' : 'Valor de la factura') + '</label><input class="inp" id="cfValor" autocomplete="off" value="' +
             attr(Money.num(fac.valor)) + '"></div>' : '') + '</div>' +
+          (ambas ? '<div class="cf-misma">' + Icon('link', '', 13) + '<span>Es la misma factura de la orden <b class="mono">' + esc(Modelo.codigo(otra)) + '</b> ' + esc(MismaFactura.de(otra)) +
+            ': el número y la fecha se corrigen también allá. El valor es el de esta orden.</span></div>' : '') +
           (solo ? '<div class="cf-valor"><span>Se puso solo el valor ' + (pagado ? 'pagado' : 'de la factura') + ', sin precios por artículo.</span><button type="button" class="link fs12" id="cfValores">Poner los precios por artículo</button></div>'
             : '<div class="cf-valor"><span>Valor <b>' + esc(Money.fmt(Modelo.valor(o))) + '</b>, lo que suman los artículos.</span><button type="button" class="link fs12" id="cfValores">Cambiar los valores</button></div>') +
           '<div class="field" id="cfAdj"><div class="cf-adj-h"><label>Archivos de la orden</label><button type="button" class="btn btn-sm" data-adj-subir>' + Icon('upload', '', 12) + 'Adjuntar</button></div>' +
@@ -7062,7 +7229,7 @@ const AccionesOrden = {
           actual.adjuntos = (actual.adjuntos || []).filter(a => !quitados.has(a.id)).concat(nuevos.map(Adjuntos.meta));
           hecho = await OrdenService.guardarFactura(actual, solo ? { numero, fecha, soloValor: true, valor } : { numero, fecha }, nuevos);
           Modal.cerrar(m, hecho);
-          Toast.ok('Factura <b>' + esc(hecho.factura.numero) + '</b> corregida.');
+          Toast.ok('Factura <b>' + esc(hecho.factura.numero) + '</b> corregida' + (ambas && (numero !== (fac.numero || '') || fecha !== (fac.fecha || '')) ? ' en las dos órdenes.' : '.'));
         } catch (e) {
           $('#cfErr', m).textContent = e instanceof ErrorValidacion ? Object.values(e.errores).join(' ') : e.message;
           boton.disabled = false;
@@ -7285,6 +7452,8 @@ const FirmarFactura = {
     const firmante = Txt.mayus(ver.nombre || Permiso.quien()).trim();
     const q = EquipoService.porId(o.equipoId), eq = Sello.equipo(q), con = Sello.pareja(o), orden = Modelo.codigo(o);
     const nombre = String(a.nombre || 'Factura').replace(/\.[a-z0-9]{2,5}$/i, '') + ' - firmada.pdf';
+    /* La misma factura de otra orden (ver MismaFactura): queda firmada en las dos */
+    const copia = MismaFactura.copia(o, a);
     const comparte = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] })); } catch (e) { return false; } })();
     /* La hoja se pinta una vez, sin el sello (pagina), y el sello solo va encima:
        así se mueve sin volver a pintarla. La copia de verdad se arma cada vez
@@ -7308,7 +7477,9 @@ const FirmarFactura = {
         '<div id="ffAv"></div>' +
         '<p class="ff-nota">Ponga el sello donde no tape nada, como el QR: arrástrelo en la hoja, toque la hoja donde lo quiere o escoja una esquina. ' +
           (o.proveedorId ? 'La próxima factura de este proveedor sale en el mismo sitio. ' : '') +
-          (a.firmada ? 'Ya se firmó el ' + esc(Fecha.corta(a.firmada.fecha)) + '. ' : '') + 'El archivo adjunto no cambia: esta es una copia firmada.</p></div></div>',
+          (a.firmada ? 'Ya se firmó el ' + esc(Fecha.corta(a.firmada.fecha)) + '. ' : '') +
+          (copia ? 'Es la misma factura de la orden ' + esc(Modelo.codigo(copia.o)) + ' ' + esc(MismaFactura.de(copia.o)) + ': queda firmada en las dos. ' : '') +
+          'El archivo adjunto no cambia: esta es una copia firmada.</p></div></div>',
       pie: '<button class="btn mf-left" data-cerrar autofocus>Cancelar</button>' +
         (comparte ? '<button class="btn" id="ffCompartir" disabled>' + Icon('send', '', 14) + 'Compartir</button>' : '') +
         '<button class="btn btn-primary" id="ffDescargar" disabled>' + Icon('download', '', 14) + 'Descargar firmada</button>'
@@ -7450,7 +7621,7 @@ const FirmarFactura = {
       Modal.cerrar(m);
       try {
         const g = await OrdenService.marcarFirmada(o, a.id, m._fecha, m._lugar);
-        Toast.ok(hecho + ' <b>' + esc(nombre) + '</b>.');
+        Toast.ok(hecho + ' <b>' + esc(nombre) + '</b>.' + (copia ? ' Quedó firmada también en la orden <b class="mono">' + esc(Modelo.codigo(copia.o)) + '</b>.' : ''));
         if (alFirmar) alFirmar(g);
       } catch (e) { Toast.warn(hecho + ' <b>' + esc(nombre) + '</b>, pero no se pudo anotar en la orden: ' + esc(e.message)); }
     };
@@ -7801,6 +7972,7 @@ const VistaOrden = {
       if (b) {
         const destino = b.dataset.paso, actual = Datos.orden(o.id);
         if (destino === 'FACTURA') { AccionesOrden.registrarFactura(actual); return; }
+        if (destino === 'FACTURA_MISMA') { if (actual) Router.ir('/orden-editar/' + actual.id + '?factura=1&misma=1'); return; }
         const r = destino === 'REACTIVAR' ? await AccionesOrden.reactivar(actual) : destino === 'PAGAR' ? await AccionesOrden.marcarPagada(actual)
           : destino === 'TARJETA' ? await AccionesOrden.tarjeta(actual) : null;
         if (r) recargar();
@@ -7852,7 +8024,7 @@ const VistaOrden = {
     return '<div class="card" id="odAdj"><div class="card-h"><h3>' + Icon('clip', '', 15) + 'Cotización y soportes</h3><span class="ch-sub">' + (l.length ? Txt.plural(l.length, 'archivo') : 'PDF o fotos') + '</span>' +
       (mia ? '<div class="ch-act"><button type="button" class="btn btn-sm" data-adj-subir>' + Icon('upload', '', 12) + 'Adjuntar</button></div>' : '') + '</div>' +
       /* Cada PDF o foto se puede firmar con el sello de aprobación (Juan, 06/11/2026) */
-      '<div class="card-b">' + fac + Adjuntos.html(l, mia, mia && o.estado !== 'ANULADA') + '</div></div>';
+      '<div class="card-b">' + fac + MismaFactura.html(o) + Adjuntos.html(l, mia, mia && o.estado !== 'ANULADA') + '</div></div>';
   },
   /** Una orden del Excel: la hoja con el formato de hoy y sus datos, sin seguimiento */
   renderExcel(el, o) {
@@ -7920,6 +8092,9 @@ const VistaOrden = {
         (e === 'CONTABILIDAD' && o.factura ? '<small>' + (tj ? 'Con la tarjeta del operario' : (o.pago && o.pago.contado ? 'Recibo ' : 'Factura ') + esc(o.factura.numero || 's/n')) + ' · ' + Money.fmt(Modelo.valor(o)) + '</small>' : '') +
         (i === actual && siguiente ? (Permiso.puedeOrden(o) ? si(siguiente[3], '<button class="btn btn-sm btn-primary" data-paso="' + siguiente[0] + '">' + Icon(siguiente[2], '', 12) + esc(siguiente[1]) + '</button>') : '') +
           (siguiente[3] === 'pagar' ? '<small>Lo hace contabilidad cuando paga</small>' : '<small>Con ella se ponen los valores de lo comprado</small>') : '') +
+        /* Una sola factura para el cabezote y su tráiler (Juan, 07/12/2026): abre «Llegó la factura» con la palomita ya puesta */
+        (i === actual && o.estado === 'ESPERANDO' && Permiso.puedeOrden(o) && Permiso.puede('editar') && MismaFactura.candidatas(o).length ? '<button class="btn btn-sm" data-paso="FACTURA_MISMA">' +
+          Icon('receipt', '', 12) + 'Misma factura para tráiler y cabezote</button><small>Si llegó una sola factura para los dos: pasa a las dos órdenes, cada una con su parte</small>' : '') +
         /* Cuando no va a llegar factura: el conductor ya le pagó con su tarjeta de la empresa */
         (i === actual && o.estado === 'ESPERANDO' && Permiso.puedeOrden(o) && Permiso.puede('pagar') ? '<button class="btn btn-sm" data-paso="TARJETA">' + Icon('card', '', 12) +
           'Consignada a la tarjeta del operario</button><small>Si el conductor le pagó con su tarjeta de la empresa: no llega factura y la orden queda pagada</small>' : '') +
@@ -7937,6 +8112,7 @@ const VistaOrden = {
       return '<div class="card"><div class="card-h"><h3>' + Icon('cash', '', 15) + 'Resumen</h3></div><div class="card-b"><div class="resumen">' +
         '<div class="rs-f rs-tot"><span>Total</span><b>' + Money.fmt(t.total) + '</b></div>' +
         '<div class="fs11 txt-3">' + (Modelo.porTarjeta(o) ? 'Lo que se pagó con la tarjeta del operario, sin repartirlo por artículo.'
+          : MismaFactura.otra(o) ? 'Su parte de la factura que llegó para el cabezote y el tráiler, sin repartirla por artículo.'
           : 'Se puso solo el valor ' + (o.pago && o.pago.contado ? 'pagado' : 'de la factura') + ', sin repartirlo por artículo.') + '</div></div></div></div>';
     }
     let h = '<div class="card"><div class="card-h"><h3>' + Icon('cash', '', 15) + 'Resumen</h3>' + (t.valorizada ? '' : '<span class="pill p-gray np">Sin valorizar</span>') + '</div><div class="card-b"><div class="resumen">' +
@@ -8042,6 +8218,11 @@ const VistaOrdenForm = {
        total y no se piden precios. También vive en la hoja hasta guardar */
     const fs = Modelo.soloValor(o) ? Money.parse(o.factura.valor) : 0;
     this.fac = { solo: this.modoFactura && fs > 0, valor: fs };
+    /* «Misma factura para el tráiler y el cabezote» (ver MismaFactura): las órdenes
+       del otro vehículo que pueden llevarla y, con ?misma=1 (el segundo botón de la
+       orden), la palomita ya puesta. cab y tra: la parte de cada una */
+    this.parejas = this.modoFactura && o.estado === 'ESPERANDO' ? MismaFactura.candidatas(o) : [];
+    this.misma = { si: !!q.misma && this.parejas.length > 0, con: this.parejas.length ? this.parejas[0].id : '', cab: 0, tra: 0, mano: false };
     this.recibo = { numero: '', fecha: '', solo: false, valor: 0 };
     o.adjuntos = o.adjuntos || [];
     this.adjNuevos = [];
@@ -8051,7 +8232,7 @@ const VistaOrdenForm = {
     const dup = q.duplicar && (Datos.orden(q.duplicar) || HistoricoExcel.orden(q.duplicar));
     const emp = o.membrete ? Object.assign({}, Empresa.cfg(Empresa.de(o)).empresa, o.membrete) : Empresa.cfg(Empresa.de(o)).empresa;
     /* Al guardar se abre la orden; se imprime desde ahí cuando haga falta */
-    const etiqueta = !this.modoFactura ? 'Guardar orden' : o.estado === 'ESPERANDO' ? 'Pasar a contabilidad' : 'Guardar la factura';
+    const etiqueta = !this.modoFactura ? 'Guardar orden' : this.misma.si ? 'Pasar las dos a contabilidad' : o.estado === 'ESPERANDO' ? 'Pasar a contabilidad' : 'Guardar la factura';
     const acciones = '<button class="btn" data-acc="cancelar">Cancelar</button>' +
       '<button class="btn btn-primary" data-acc="guardar">' + Icon(this.modoFactura ? 'receipt' : 'save', '', 14) + etiqueta + '</button>';
     const fila = (id, etiqueta, req, cuerpo, cls) => '<div class="hj-fila' + (cls ? ' ' + cls : '') + '"><div class="hj-lbl"><label for="' + id + '">' + etiqueta + (req ? '<span class="req">*</span>' : '') +
@@ -8060,7 +8241,7 @@ const VistaOrdenForm = {
       '<div class="page-head"><div><h1><button class="ph-back" id="ofVolver" aria-label="Volver" data-tip="Volver">' + Icon('back', '', 16) + '</button>' +
         (this.modoFactura ? (o.estado === 'ESPERANDO' ? 'Llegó la factura' : 'Factura') + ' · orden <span class="mono">N.º ' + esc(Modelo.codigo(o)) + '</span>'
           : this.editando ? 'Editar orden <span class="mono">N.º ' + esc(Modelo.codigo(o)) + '</span> ' + Comp.pillEstado(o.estado) : 'Nueva orden') + '</h1>' +
-        '<div class="ph-sub">' + (this.modoFactura ? (o.estado === 'ESPERANDO' ? 'Escriba el número de la factura y ponga abajo los valores de lo que compró, o solo el valor total de la factura. Al guardar, la orden pasa a contabilidad.'
+        '<div class="ph-sub" id="ofPhSub">' + (this.modoFactura ? (o.estado === 'ESPERANDO' ? 'Escriba el número de la factura y ponga abajo los valores de lo que compró, o solo el valor total de la factura. Al guardar, la orden pasa a contabilidad.'
             : 'Corrija el número, la fecha o los valores de la factura.')
           : this.editando ? 'Creada el ' + esc(Fecha.stamp(o.creadoEn)) + '. El número no cambia.'
           : 'Se llena como la hoja del Excel. Al escoger el proveedor se cargan sus condiciones de pago.') + '</div></div>' +
@@ -8117,7 +8298,7 @@ const VistaOrdenForm = {
   htmlFactura() {
     const o = this.o, f = this.fac;
     return '<div class="card hj-factura"><div class="card-h"><h3>' + Icon('receipt', '', 15) + 'Factura del proveedor</h3>' +
-      '<span class="ch-sub" id="ofFacSub"></span></div><div class="card-b" id="ofFacCard"><div class="row">' +
+      '<span class="ch-sub" id="ofFacSub"></span></div><div class="card-b" id="ofFacCard">' + this.htmlMisma() + '<div class="row">' +
       '<div class="field" style="flex:0 1 190px"><label for="ofFacNum">N.º de la factura<span class="req">*</span></label><input class="inp inp-mono" id="ofFacNum" value="' +
         attr(f.numero != null ? f.numero : (o.factura && o.factura.numero) || '') + '" placeholder="Ej.: FE-10234" autocomplete="off" autofocus></div>' +
       '<div class="field" style="flex:0 1 170px"><label for="ofFacFecha">Fecha de la factura</label><input class="inp" type="date" id="ofFacFecha" value="' +
@@ -8125,12 +8306,103 @@ const VistaOrdenForm = {
       /* La factura que no se puede repartir por artículo: su valor es el total (Juan, 05/11/2026) */
       '<div class="field fac-solo" style="flex:0 1 230px"><label class="fac-solo-chk" data-tip="Para cuando no se puede repartir por artículo: el valor que escriba sale como TOTAL de la orden">' +
         '<input type="checkbox" id="ofFacSolo"' + (f.solo ? ' checked' : '') + '>Poner solo el valor de la factura</label>' +
+        '<label class="fac-total hidden" for="ofFacValor" id="ofFacTotalL">Valor total de la factura</label>' +
         '<input class="inp" id="ofFacValor" value="' + attr(f.valor ? Money.num(f.valor) : '') + '" placeholder="Valor total de la factura" autocomplete="off" aria-label="Valor de la factura">' +
         '<div class="hint" id="ofFacSoloAyuda">Si no se puede repartir por artículo</div></div>' +
       /* El PDF de la factura se adjunta aquí mismo, al lado de su número (Juan, 30/10/2026) */
       '<div class="field" style="flex:1 1 260px"><label>Factura en PDF o foto</label><div class="fac-adj"><button type="button" class="btn btn-sm" id="ofFacAdjBtn">' + Icon('clip', '', 12) + 'Adjuntar la factura</button>' +
-        '<div class="fac-adj-l" id="ofFacAdjLista"></div></div></div></div>' +
+        '<div class="fac-adj-l" id="ofFacAdjLista"></div></div></div></div>' + this.htmlReparto() +
       '<div class="fs12 txt-2" id="ofFacNota"></div></div></div>';
+  },
+  /** La palomita «Misma factura para el tráiler y el cabezote» (ver MismaFactura),
+      si la orden entró con su pareja en Flota y la del otro vehículo también espera
+      la factura. Si del otro lado hay varias, se escoge con cuál */
+  htmlMisma() {
+    const l = this.parejas || [];
+    if (!l.length) return '';
+    const lado = MismaFactura.esTrailer(l[0]) ? 'del tráiler' : 'del cabezote';
+    return '<div class="mf-caja"><label class="mf-chk" data-tip="Para cuando llegó una sola factura para los dos vehículos: el número, la fecha y el valor total pasan a las dos órdenes">' +
+      '<input type="checkbox" id="ofMisma"' + (this.misma.si ? ' checked' : '') + '><span><b>Misma factura para el tráiler y el cabezote</b><small id="ofMismaSub"></small></span></label>' +
+      (l.length > 1 ? '<div class="mf-con"><label for="ofMismaCon">¿Con cuál orden ' + lado + '?</label><select class="inp" id="ofMismaCon">' +
+        l.map(b => '<option value="' + attr(b.id) + '"' + (b.id === this.misma.con ? ' selected' : '') + '>' + esc([Modelo.codigo(b), Modelo.valor(b) ? Money.fmt(Modelo.valor(b)) : '',
+          String(b.concepto || ((b.items || []).find(Modelo.itemValido) || {}).descripcion || '').trim(), b.proveedorId !== this.o.proveedorId ? Modelo.nombreProveedor(b) : '']
+          .filter(Boolean).join(' · ')) + '</option>').join('') + '</select></div>' : '') + '</div>';
+  },
+  /** Cómo se reparte el total: una casilla por orden, la del cabezote primero */
+  htmlReparto() {
+    if (!(this.parejas || []).length) return '';
+    const campo = k => '<div class="field"><label for="ofMf' + k + '" id="ofMf' + k + 'L"></label><input class="inp" id="ofMf' + k + '" autocomplete="off">' +
+      '<div class="hint" id="ofMf' + k + 'P"></div></div>';
+    return '<div class="mf-rep hidden" id="ofMfRep"><div class="mf-rep-h">Así se reparte el total</div><div class="row">' + campo('Cab') + campo('Tra') + '</div>' +
+      '<div class="fs12 txt-2" id="ofMfNota"></div></div>';
+  },
+  /** La otra orden y cuál de las dos es la del cabezote y cuál la del tráiler */
+  ladoMisma() {
+    const b = Datos.orden(this.misma.con), yoTra = MismaFactura.esTrailer(this.o);
+    return b ? { b, cab: yoTra ? b : this.o, tra: yoTra ? this.o : b, yoTra } : null;
+  },
+  miParte() { const l = this.ladoMisma(); return l ? (l.yoTra ? this.misma.tra : this.misma.cab) : 0; },
+  otraParte() { const l = this.ladoMisma(); return l ? (l.yoTra ? this.misma.cab : this.misma.tra) : 0; },
+  /** El total repartido como dice MismaFactura.repartir, con los valores que
+      tenían las dos al abrir. Lo que se cambió a mano vuelve a repartirse al
+      cambiar el total o la otra orden */
+  repartir() {
+    const l = this.ladoMisma();
+    if (!l) return;
+    const yo = Datos.orden(this.o.id) || this.o;
+    const r = MismaFactura.repartir(this.fac.valor, Modelo.valor(l.yoTra ? l.b : yo), Modelo.valor(l.yoTra ? yo : l.b));
+    Object.assign(this.misma, { cab: r.cab, tra: r.tra, mano: false });
+    this.pintarReparto();
+  },
+  /** Se escribió una parte: la otra es lo que falta para el total */
+  partirA(k, v) {
+    const total = Money.parse(this.fac.valor);
+    this.misma[k] = v;
+    this.misma[k === 'cab' ? 'tra' : 'cab'] = Money.cent(total - v);
+    this.misma.mano = true;
+    this.marcar(); this.pintarReparto(k); this.pintarCifras();
+  },
+  /** Las dos partes, sin tocar la que se está escribiendo, cada una con de quién es */
+  pintarReparto(escribiendo) {
+    const el = this.el, l = this.ladoMisma();
+    if (!$('#ofMfRep', el) || !l) return;
+    const mf = this.misma, total = Money.parse(this.fac.valor), yo = Datos.orden(this.o.id) || this.o;
+    [['Cab', 'cab', l.cab], ['Tra', 'tra', l.tra]].forEach(([K, k, x]) => {
+      const inp = $('#ofMf' + K, el);
+      $('#ofMf' + K + 'L', el).innerHTML = esc(MismaFactura.vehiculo(x) + ' · ' + Modelo.codigo(x)) + (x === this.o ? ' <span class="txt-3">· esta orden</span>' : '');
+      if (k !== escribiendo) inp.value = total > 0 ? Money.num(mf[k]) : '';
+      $('#ofMf' + K + 'P', el).textContent = total > 0 ? Math.round(mf[k] / total * 100) + ' % del total' : '';
+      inp.classList.toggle('is-err', total > 0 && !(mf[k] > 0));
+    });
+    const vc = Modelo.valor(l.cab === this.o ? yo : l.cab), vt = Modelo.valor(l.tra === this.o ? yo : l.tra);
+    $('#ofMfNota', el).textContent = !(total > 0) ? 'Escriba arriba el valor total de la factura: aquí se reparte solo entre las dos órdenes.'
+      : mf.mano ? 'Usted lo cambió: las dos partes siempre suman el total, ' + Money.fmt(total) + '.'
+      : vc > 0 && vt > 0 ? 'Repartido como los valores que ya tenían las dos órdenes (' + Money.fmt(vc) + ' y ' + Money.fmt(vt) + '). Si la factura trae el valor de cada uno, cambie uno: el otro se ajusta solo.'
+      : 'Mitad y mitad, porque una de las dos órdenes no tenía valor; el peso que sobre va al cabezote. Si la factura trae el valor de cada uno, cambie uno: el otro se ajusta solo.';
+  },
+  /** Debajo de la palomita: con quién entró, y que lo que se escriba pasa a las dos */
+  pintarMismaSub() {
+    const s = $('#ofMismaSub', this.el), l = this.ladoMisma();
+    if (!s || !l) return;
+    const v = (x, n) => n + (MismaFactura.placa(x) ? ' ' + MismaFactura.placa(x) : '') + ' (' + Modelo.codigo(x) + ')';
+    s.textContent = 'Entraron juntos en Flota: ' + v(l.cab, 'cabezote') + ' y ' + v(l.tra, 'tráiler') + '. Lo que escriba aquí pasa a las dos órdenes.';
+  },
+  unirMisma() {
+    const el = this.el, mc = $('#ofMisma', el);
+    if (!mc) return;
+    mc.addEventListener('change', () => {
+      this.misma.si = mc.checked;
+      this.marcar();
+      if (mc.checked) this.repartir();
+      this.pintarSolo(); this.pintarBotones();
+      if (mc.checked) $('#ofFacValor', el).focus();
+    });
+    const sel = $('#ofMismaCon', el);
+    if (sel) sel.addEventListener('change', () => { this.misma.con = sel.value; this.marcar(); this.pintarMismaSub(); this.repartir(); this.pintarSolo(); });
+    MoneyInput.unir($('#ofMfCab', el), v => this.partirA('cab', v));
+    MoneyInput.unir($('#ofMfTra', el), v => this.partirA('tra', v));
+    this.pintarMismaSub();
+    if (this.misma.si) { this.repartir(); this.pintarBotones(); }
   },
   /** «Ya llegó la factura» en una orden nueva (Juan, 11/11/2026): muchas veces la
       factura electrónica ya está cuando se hace la orden. Sale el mismo recuadro
@@ -8150,11 +8422,12 @@ const VistaOrdenForm = {
     $('#ofFacNum', el).addEventListener('input', e => { this.fac.numero = e.target.value; this.marcar(); });
     $('#ofFacFecha', el).addEventListener('input', e => { this.fac.fecha = e.target.value; this.marcar(); });
     const solo = $('#ofFacSolo', el), valor = $('#ofFacValor', el);
-    MoneyInput.unir(valor, v => { this.fac.valor = v; this.marcar(); this.pintarCifras(); });
+    MoneyInput.unir(valor, v => { this.fac.valor = v; this.marcar(); if (this.misma.si) this.repartir(); this.pintarCifras(); });
     solo.addEventListener('change', () => {
       this.fac.solo = solo.checked; this.marcar(); this.pintarSolo();
       if (solo.checked) valor.focus();
     });
+    this.unirMisma();
     this.pintarSolo();
     /* La factura se adjunta al lado de su número, o soltándola encima del recuadro */
     const fac = $('#ofFacCard', el);
@@ -8185,26 +8458,36 @@ const VistaOrdenForm = {
   /** El botón de guardar dice lo que va a pasar */
   pintarBotones() {
     const o = this.o;
-    const t = this.modoFactura ? (!this.editando ? 'Guardar y pasar a contabilidad' : o.estado === 'ESPERANDO' ? 'Pasar a contabilidad' : 'Guardar la factura')
+    const t = this.modoFactura ? (!this.editando ? 'Guardar y pasar a contabilidad' : this.misma.si ? 'Pasar las dos a contabilidad' : o.estado === 'ESPERANDO' ? 'Pasar a contabilidad' : 'Guardar la factura')
       : this.yaPagada ? 'Guardar como pagada' : 'Guardar orden';
     $$('[data-acc="guardar"]', this.el).forEach(b => { b.innerHTML = Icon(this.modoFactura ? 'receipt' : this.yaPagada ? 'checkCircle' : 'save', '', 14) + t; });
   },
   /** El recuadro de la factura según la casilla «Poner solo el valor de la factura» */
   pintarSolo() {
-    const el = this.el, s = this.fac.solo;
+    const el = this.el, mf = this.misma.si, s = this.fac.solo || mf;
     if (!$('#ofFacSolo', el)) return;
+    /* Con la misma factura de los dos, el valor es el total de la factura, siempre sin precios */
+    $('#ofFacCard .fac-solo-chk', el).classList.toggle('hidden', mf);
+    $('#ofFacTotalL', el).classList.toggle('hidden', !mf);
+    $('#ofFacValor', el).placeholder = mf ? 'El de los dos juntos' : 'Valor total de la factura';
+    $('#ofFacValor', el).setAttribute('aria-label', mf ? 'Valor total de la factura, el de los dos' : 'Valor de la factura');
     $('#ofFacValor', el).classList.toggle('hidden', !s);
     $('#ofFacSoloAyuda', el).classList.toggle('hidden', s);
-    $('#ofFacSub', el).textContent = s ? 'el valor va aquí arriba, sin precios por artículo' : 'los valores van abajo, en «Valor unitario»';
-    $('#ofFacNota', el).textContent = s ? 'El valor que escriba sale como TOTAL de la orden, y los precios de los artículos pueden quedar en blanco. También puede soltar el PDF encima de este recuadro.'
+    if ($('#ofMfRep', el)) $('#ofMfRep', el).classList.toggle('hidden', !mf);
+    if (this.parejas.length && $('#ofPhSub', el)) $('#ofPhSub', el).textContent = mf ? 'Escriba una vez el número, la fecha y el valor total de la factura: se reparte entre las dos órdenes, y las dos pasan a contabilidad.'
+      : 'Escriba el número de la factura y ponga abajo los valores de lo que compró, o solo el valor total de la factura. Al guardar, la orden pasa a contabilidad.';
+    $('#ofFacSub', el).textContent = mf ? 'una sola factura para las dos órdenes' : s ? 'el valor va aquí arriba, sin precios por artículo' : 'los valores van abajo, en «Valor unitario»';
+    $('#ofFacNota', el).textContent = mf ? 'Al guardar, las dos órdenes pasan a contabilidad con esta factura, cada una con su parte como TOTAL: los precios de los artículos pueden quedar en blanco. El PDF que adjunte queda en las dos; también puede soltarlo encima de este recuadro.'
+      : s ? 'El valor que escriba sale como TOTAL de la orden, y los precios de los artículos pueden quedar en blanco. También puede soltar el PDF encima de este recuadro.'
       : 'Ponga abajo los valores de lo que llegó. Si la factura trae flete o ReteICA, van en el pie de la hoja; otro repuesto, en una fila. También puede soltar el PDF encima de este recuadro.';
+    if (mf) this.pintarReparto();
     this.pintarCifras();
   },
   /** Con qué valor queda la orden al guardar: el de la casilla «Poner solo el
       valor…» de la factura o del pago de contado. undefined: como está
       guardada; null: lo que suman los artículos */
   valorSolo() {
-    if (this.modoFactura) return this.fac.solo ? this.fac.valor : null;
+    if (this.modoFactura) return this.misma.si ? this.miParte() : this.fac.solo ? this.fac.valor : null;
     if (this.yaPagada && this.puedePagarYa()) return this.recibo.solo ? this.recibo.valor : null;
     return undefined;
   },
@@ -8592,6 +8875,7 @@ const VistaOrdenForm = {
       $('#ofTotV', el).textContent = Money.fmt(s === undefined ? t.total : s);
       $('#ofTotNota', el).textContent = s === undefined && Modelo.porTarjeta(o) ? 'Total = lo que se pagó con la tarjeta del operario, sin precios por artículo. Se corrige con el lápiz, en la orden.'
         : s === undefined ? 'Total = el valor ' + (pagado ? 'pagado' : 'de la factura') + ', sin precios por artículo. Se corrige con el lápiz de la factura, en la orden.'
+        : this.modoFactura && this.misma.si ? 'Total = la parte de esta orden en la factura de los dos, como quedó arriba en «Así se reparte el total». Los precios de los artículos pueden quedar en blanco.'
         : 'Total = el valor ' + (pagado ? 'pagado' : 'de la factura') + ' que escribió arriba. Los precios de los artículos pueden quedar en blanco.';
       this.pintarSubItems();
       return;
@@ -8695,12 +8979,18 @@ const VistaOrdenForm = {
       }
       const previsto = this.editando || !$('#ofNumPrev', el) ? '' : $('#ofNumPrev', el).textContent.trim();
       const pagada = this.yaPagada && this.puedePagarYa();
-      const g = this.modoFactura
+      const misma = this.modoFactura && this.misma.si, otra = misma && Datos.orden(this.misma.con);
+      const g = misma
+        ? await OrdenService.guardarFacturaMisma(this.o, { numero: $('#ofFacNum', el).value, fecha: $('#ofFacFecha', el).value, total: this.fac.valor, con: this.misma.con,
+          mia: this.miParte(), otra: this.otraParte() }, this.adjNuevos)
+        : this.modoFactura
         ? await OrdenService.guardarFactura(this.o, { numero: $('#ofFacNum', el).value, fecha: $('#ofFacFecha', el).value, soloValor: this.fac.solo, valor: this.fac.valor }, this.adjNuevos)
         : pagada ? await OrdenService.guardarPagada(this.o, { numero: this.recibo.numero, fecha: this.recibo.fecha || this.o.fecha, soloValor: this.recibo.solo, valor: this.recibo.valor }, this.adjNuevos)
         : await OrdenService.guardar(this.o, this.adjNuevos);
       Router.sucio = false;
-      Toast.ok(this.modoFactura ? 'Factura <b>' + esc(g.factura.numero) + '</b> guardada: la orden ' + esc(Modelo.codigo(g)) + ' está en contabilidad.'
+      Toast.ok(misma ? 'Factura <b>' + esc(g.factura.numero) + '</b> guardada en las dos órdenes: <b class="mono">' + esc(Modelo.codigo(g)) + '</b>' +
+          (otra ? ' y <b class="mono">' + esc(Modelo.codigo(otra)) + '</b>' : '') + ' están en contabilidad, cada una con su parte.'
+        : this.modoFactura ? 'Factura <b>' + esc(g.factura.numero) + '</b> guardada: la orden ' + esc(Modelo.codigo(g)) + ' está en contabilidad.'
         : pagada ? 'Orden <b class="mono">' + esc(Modelo.codigo(g)) + '</b> registrada como pagada de contado.'
         : (this.editando ? 'Cambios guardados en la orden ' : 'Orden creada: ') + '<b class="mono">' + esc(Modelo.codigo(g)) + '</b>.');
       /* Otra persona guardó una orden con el número que se veía: esta tomó el siguiente */
@@ -8717,6 +9007,7 @@ const VistaOrdenForm = {
         if (er.facturaFecha) $('#ofFacFecha', el).classList.add('is-err');
         if (er.pagoFecha && $('#ofPgFecha', el)) $('#ofPgFecha', el).classList.add('is-err');
         if (er.valorFactura && $('#ofFacValor', el)) $('#ofFacValor', el).classList.add('is-err');
+        if (er.reparto) $$('#ofMfCab,#ofMfTra', el).forEach(x => x.classList.add('is-err'));
         if (er.valorPagado && $('#ofPgValor', el)) $('#ofPgValor', el).classList.add('is-err');
         if (er.equipo) $('#ofEq', el).classList.add('is-err');
         if (er.valores) $$('#ofItems input[data-k="valorUnitario"]', el).forEach((x, i) => { if (Modelo.itemValido(this.o.items[i])) x.classList.add('is-err'); });
@@ -13314,6 +13605,158 @@ Pruebas.def('Firmar: si el cabezote entró con su tráiler, el sello lleva las d
   } finally { Modal.cerrarTodos(); }
   await espera;
   return 'PLACA SNW 865 · TRÁILER R79319: ' + y.map(v => Math.round(v * 10) / 10).join(', ');
+});
+/* «Misma factura para el tráiler y el cabezote» (Juan, 07/12/2026) */
+Pruebas.def('Misma factura del cabezote y el tráiler: el total se reparte como los valores de las dos, o mitad y mitad', async () => {
+  const r = (t, c, x) => { const v = MismaFactura.repartir(t, c, x); return [v.cab, v.tra]; };
+  Pruebas.igual(r(1050000, 600000, 400000), [630000, 420000], 'como los valores que tenían las dos');
+  Pruebas.igual(r(1000000, 600000, 400000), [600000, 400000], 'si la factura vale lo mismo que las dos juntas, cada una queda con el suyo');
+  Pruebas.igual(r(480456.5, 357000, 123456.5), [357000, 123456.5], 'también con centavos');
+  Pruebas.igual(r(1000001, 0, 400000), [500001, 500000], 'si una no tenía valor, mitad y mitad, y el peso que sobra para el cabezote');
+  Pruebas.igual(r('612.345,50', 0, 0), [306173.5, 306172], 'los centavos también para el cabezote');
+  Pruebas.igual(r(999999, 333333, 333333), [500000, 499999], 'lo del tráiler, en pesos enteros');
+  Pruebas.igual(r(0, 5, 5), [0, 0], 'sin total no hay nada que repartir');
+  [[1234567.89, 250000, 750000], [99999.99, 1, 2], [3, 1, 1], [1050000, 600000, 400000.5]].forEach(([t, c, x]) => {
+    const v = MismaFactura.repartir(t, c, x);
+    Pruebas.igual(Money.cent(v.cab + v.tra), Money.parse(t), 'siempre suman el total: ' + t);
+  });
+  return '$ 1.050.000 → $ 630.000 + $ 420.000';
+});
+Pruebas.def('Misma factura: pasa a las dos órdenes, cada una con su parte, en un solo lote, y el PDF queda en las dos', async ({ p1, p2 }) => {
+  const cab = await Pruebas.vehiculo();
+  const tra = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'R79319', tipo: 'remolque', placa: 'R79319' }));
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO' }));
+  const b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id, tipo: 'SERVICIO', items: [Object.assign(Modelo.itemVacio(), { descripcion: 'Soldadura del chasís', cantidad: 1, unidad: 'UND', valorUnitario: 60000 })] }));
+  const sola = await OrdenService.guardar(Pruebas.orden(p2, { equipoId: cab.id }));
+  Pruebas.igual(MismaFactura.candidatas(a), [], 'sin lo de Flota, no hay con quién');
+  Parejas.poner({ [a.id]: { con: [b.id], rol: 'camion', placa: 'SNW 865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' } });
+  Pruebas.igual([MismaFactura.candidatas(a).map(x => x.id), MismaFactura.candidatas(b).map(x => x.id), MismaFactura.candidatas(sola)], [[b.id], [a.id], []], 'cada una ve a la otra');
+  Pruebas.cierto(VistaOrden.ruta(a).includes('data-paso="FACTURA_MISMA"') && VistaOrden.ruta(b).includes('Misma factura para tráiler y cabezote') && !VistaOrden.ruta(sola).includes('FACTURA_MISMA'),
+    'el segundo botón sale sólo en las que entraron juntas');
+  const f = { id: ID(), nombre: 'FE-4821.pdf', tipo: 'application/pdf', tamano: 10, en: Fecha.ahora(), datos: 'data:application/pdf;base64,AA==' };
+  const entrada = () => Object.assign(U.clonar(Datos.orden(a.id)), { adjuntos: [Adjuntos.meta(f)] });
+  const datos = { numero: 'FE-4821', fecha: '2026-12-07', total: '1.050.000', con: b.id, mia: 630000, otra: 420000 };
+  /* Lo que no cuadra no se guarda */
+  let e = await Pruebas.falla(() => OrdenService.guardarFacturaMisma(entrada(), Object.assign({}, datos, { otra: 400000 }), [f]), ErrorValidacion, 'si no suman el total no debía pasar');
+  Pruebas.cierto(/sumar el total de la factura, \$ 1\.050\.000/.test(e.errores.reparto), e.errores.reparto);
+  e = await Pruebas.falla(() => OrdenService.guardarFacturaMisma(entrada(), Object.assign({}, datos, { mia: 1050000, otra: 0 }), [f]), ErrorValidacion, 'una en cero no debía pasar');
+  Pruebas.igual(Object.keys(e.errores), ['reparto']);
+  await Pruebas.falla(() => OrdenService.guardarFacturaMisma(entrada(), Object.assign({}, datos, { con: sola.id }), [f]), ErrorDominio, 'con una que no entró con ella, no');
+  /* Si la nube no guarda, no queda ninguna */
+  const lote = db.lote;
+  db.lote = async () => { throw new ErrorDominio('Sin conexión'); };
+  try { await Pruebas.falla(() => OrdenService.guardarFacturaMisma(entrada(), datos, [f]), ErrorDominio); } finally { db.lote = lote; }
+  Pruebas.igual([Datos.orden(a.id).estado, Datos.orden(b.id).estado], ['ESPERANDO', 'ESPERANDO'], 'o las dos, o ninguna');
+  const g = await OrdenService.guardarFacturaMisma(entrada(), datos, [f]);
+  const h = Datos.orden(b.id);
+  Pruebas.igual([g.estado, g.factura.numero, g.factura.fecha, g.factura.valor, g.total, g.factura.misma, h.estado, h.factura.numero, h.factura.fecha, h.factura.valor, h.total, h.factura.misma],
+    ['CONTABILIDAD', 'FE-4821', '2026-12-07', 630000, 630000, { con: b.id, rol: 'camion' }, 'CONTABILIDAD', 'FE-4821', '2026-12-07', 420000, 420000, { con: a.id, rol: 'remolque' }],
+    'las dos en contabilidad, cada una con su parte');
+  Pruebas.igual([Analitica.kpis([g, h]).total, MAPA.fila('ordenes', g).total, MAPA.fila('ordenes', h).total, MAPA.fila('ordenes', h).factura.numero], [1050000, 630000, 420000, 'FE-4821'],
+    'entre las dos, el total; a Flota, cada valor en su vehículo');
+  const ng = g.historial[g.historial.length - 1].nota, nh = h.historial[h.historial.length - 1].nota;
+  Pruebas.cierto(ng.includes('la misma del tráiler R79319, ' + Modelo.codigo(h)) && ng.includes('entre las dos $ 1.050.000, a esta $ 630.000') && nh.includes('del cabezote SNW 865') && nh.includes('a esta $ 420.000'),
+    'el historial de cada una lo dice: ' + ng);
+  /* El PDF, en las dos: una copia en cada una, del mismo grupo */
+  const c = h.adjuntos.find(x => x.nombre === 'FE-4821.pdf');
+  Pruebas.cierto(c && c.id !== f.id && c.grupo === f.id && g.adjuntos.find(x => x.id === f.id).grupo === f.id, 'una copia en la del tráiler, del mismo grupo');
+  const dc = await db.get('adjuntos', c.id), df = await db.get('adjuntos', f.id);
+  Pruebas.igual([dc.ordenId, dc.datos === f.datos, df.ordenId, MAPA.fila('adjuntos', dc).extra.grupo], [b.id, true, a.id, f.id], 'cada una con su archivo');
+  /* La orden dice cuál es la otra y cuánto suman, y ya no ofrece la palomita */
+  const ad = VistaOrden.adjuntos(g);
+  Pruebas.cierto(ad.includes('La misma factura de la orden') && ad.includes(Modelo.codigo(h)) && ad.includes('$ 1.050.000') && VistaOrden.resumen(h).includes('Su parte de la factura'),
+    'la orden dice cuál es la otra y cuánto suman');
+  Pruebas.igual([MismaFactura.candidatas(g).length, VistaOrden.ruta(g).includes('FACTURA_MISMA'), MismaFactura.otra(g).id, MismaFactura.otra(h).id], [0, false, b.id, a.id],
+    'ya con factura no se ofrece otra vez, y cada una sabe cuál es la otra');
+  await Pruebas.falla(() => OrdenService.guardarFacturaMisma(Object.assign(U.clonar(g), { estado: 'ESPERANDO' }), datos, []), ErrorDominio, 'dos veces no');
+  return Modelo.codigo(g) + ' $ 630.000 + ' + Modelo.codigo(h) + ' $ 420.000';
+});
+Pruebas.def('Misma factura: el número y la fecha se corrigen en las dos, el valor en cada una, y al firmar una se firma la otra', async ({ p1 }) => {
+  const cab = await Pruebas.vehiculo();
+  const tra = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'R79319', tipo: 'remolque', placa: 'R79319' }));
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO' }));
+  const b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id, tipo: 'SERVICIO' }));
+  Parejas.poner({ [a.id]: { con: [b.id], rol: 'camion', placa: 'SNW 865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' } });
+  const f = { id: ID(), nombre: 'FE-90.pdf', tipo: 'application/pdf', tamano: 10, en: Fecha.ahora(), datos: 'data:application/pdf;base64,AA==' };
+  let g = await OrdenService.guardarFacturaMisma(Object.assign(U.clonar(a), { adjuntos: [Adjuntos.meta(f)] }), { numero: 'FE-90', fecha: '2026-12-07', total: 200000, con: b.id, mia: 100000, otra: 100000 }, [f]);
+  /* El número y la fecha, en las dos */
+  g = await OrdenService.guardarFactura(g, { numero: 'FE-90A', fecha: '2026-12-08' });
+  let h = Datos.orden(b.id);
+  Pruebas.igual([g.factura.numero, g.factura.fecha, h.factura.numero, h.factura.fecha, h.factura.valor, h.estado], ['FE-90A', '2026-12-08', 'FE-90A', '2026-12-08', 100000, 'CONTABILIDAD'], 'corregidos en las dos');
+  Pruebas.cierto(h.historial[h.historial.length - 1].nota === 'Factura corregida: FE-90A · la misma de la ' + Modelo.codigo(g), 'el historial de la otra lo dice: ' + h.historial[h.historial.length - 1].nota);
+  /* El valor, sólo en la suya */
+  g = await OrdenService.guardarFactura(g, { numero: 'FE-90A', fecha: '2026-12-08', soloValor: true, valor: 120000 });
+  h = Datos.orden(b.id);
+  Pruebas.igual([g.total, h.total, MismaFactura.otra(g).id, MismaFactura.otra(h).id], [120000, 100000, b.id, a.id], 'el valor es de cada una, y siguen juntas');
+  /* Desde la ventana del lápiz, igual */
+  const espera = AccionesOrden.corregirFactura(Datos.orden(a.id));
+  const m = $$('#modals .modal-bd').pop();
+  try {
+    Pruebas.cierto($('.cf-misma', m) && $('.cf-misma', m).textContent.includes(Modelo.codigo(h)) && $('label[for="cfValor"]', m).textContent === 'Valor de esta orden', 'la ventana del lápiz lo dice');
+    $('#cfNum', m).value = 'FE-90B';
+    $('#cfOk', m).click();
+  } catch (er) { Modal.cerrarTodos(); throw er; }
+  g = await espera;
+  Pruebas.igual([g.factura.numero, Datos.orden(b.id).factura.numero, Datos.orden(b.id).total], ['FE-90B', 'FE-90B', 100000], 'desde el lápiz, también en las dos');
+  /* Al firmarla en una, queda firmada en las dos, en el mismo sitio */
+  g = await OrdenService.marcarFirmada(g, f.id, '2026-12-09', { esquina: 'inf-izq' });
+  h = Datos.orden(b.id);
+  const c = h.adjuntos.find(x => x.grupo === f.id), fa = g.adjuntos.find(x => x.id === f.id).firmada;
+  Pruebas.igual([fa.fecha, c.firmada.fecha, c.firmada.esquina, c.firmada.por || null], ['2026-12-09', '2026-12-09', 'inf-izq', fa.por || null], 'firmada en las dos');
+  /* Un archivo de antes, sin copia, se firma solo */
+  const otro = { id: ID(), nombre: 'cotizacion.pdf', tipo: 'application/pdf', tamano: 10, en: Fecha.ahora(), datos: 'data:application/pdf;base64,AA==' };
+  g = await OrdenService.adjuntar(g, otro);
+  g = await OrdenService.marcarFirmada(g, otro.id, '2026-12-09', { esquina: 'sup-der' });
+  Pruebas.igual([Datos.orden(b.id).adjuntos.length, Datos.orden(b.id).adjuntos[0].id], [1, c.id], 'la otra sigue sólo con su copia');
+  /* Si una vuelve a esperar sin su factura, ya no están juntas */
+  await OrdenService.cambiarEstado(Datos.orden(b.id), 'ESPERANDO', { quitarFactura: true, quitarPago: true });
+  Pruebas.igual([MismaFactura.otra(Datos.orden(a.id)), VistaOrden.adjuntos(Datos.orden(a.id)).includes('La misma factura')], [null, false], 'sin la otra, nada');
+  return 'FE-90 → FE-90A → FE-90B en las dos; firmada en las dos';
+});
+Pruebas.def('Misma factura en la hoja: la palomita, el total y su reparto, y «Pasar las dos a contabilidad»', async ({ p1 }) => {
+  const cab = await Pruebas.vehiculo();
+  const tra = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'R79319', tipo: 'remolque', placa: 'R79319' }));
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO' }));
+  const b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id, tipo: 'SERVICIO', items: Pruebas.sinPrecio() }));
+  const div = document.createElement('div'), ir = Router.ir, refrescar = Shell.refrescar;
+  try {
+    /* Sin lo de Flota, la hoja de siempre */
+    VistaOrdenForm.render(div, { id: b.id }, { factura: '1', misma: '1' });
+    Pruebas.cierto(!$('#ofMisma', div) && !$('#ofMfRep', div) && !$('#ofFacCard .fac-solo-chk', div).classList.contains('hidden'), 'sin pareja no sale la palomita');
+    Router.sucio = false;
+    Parejas.poner({ [a.id]: { con: [b.id], rol: 'camion', placa: 'SNW 865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' } });
+    /* Desde la del tráiler, con el segundo botón: ya puesta */
+    VistaOrdenForm.render(div, { id: b.id }, { factura: '1', misma: '1' });
+    const boton = () => $('[data-acc="guardar"]', div).textContent.trim();
+    const mc = $('#ofMisma', div), valor = $('#ofFacValor', div), cabI = $('#ofMfCab', div), traI = $('#ofMfTra', div);
+    Pruebas.cierto(mc && mc.checked && !$('#ofMfRep', div).classList.contains('hidden') && $('#ofFacCard .fac-solo-chk', div).classList.contains('hidden') &&
+      !valor.classList.contains('hidden') && !$('#ofFacTotalL', div).classList.contains('hidden'), 'puesta: el valor total a la vista, con su reparto, sin «Poner solo el valor»');
+    Pruebas.igual(boton(), 'Pasar las dos a contabilidad');
+    Pruebas.cierto($('#ofMismaSub', div).textContent.includes('cabezote SNW 865 (' + Modelo.codigo(a) + ') y tráiler R79319 (' + Modelo.codigo(b) + ')'), $('#ofMismaSub', div).textContent);
+    Pruebas.cierto($('#ofMfCabL', div).textContent === 'Cabezote SNW 865 · ' + Modelo.codigo(a) && $('#ofMfTraL', div).textContent === 'Tráiler R79319 · ' + Modelo.codigo(b) + ' · esta orden',
+      'cada parte dice de quién es: ' + $('#ofMfTraL', div).textContent);
+    /* La del tráiler no tenía valor: mitad y mitad, y el peso que sobra al cabezote */
+    valor.value = '1.000.001'; valor.dispatchEvent(new Event('input'));
+    Pruebas.igual([cabI.value, traI.value, $('#ofTotV', div).textContent, $('#ofMfTraP', div).textContent], ['500.001', '500.000', '$ 500.000', '50 % del total'],
+      'mitad y mitad; el TOTAL del pie es la parte de esta orden');
+    Pruebas.cierto(/Mitad y mitad/.test($('#ofMfNota', div).textContent) && /parte de esta orden/.test($('#ofTotNota', div).textContent), 'dice por qué');
+    /* La factura trae el valor de cada uno: se cambia uno y el otro se ajusta */
+    traI.value = '350.000'; traI.dispatchEvent(new Event('input'));
+    Pruebas.igual([cabI.value, $('#ofTotV', div).textContent, /Usted lo cambió/.test($('#ofMfNota', div).textContent)], ['650.001', '$ 350.000', true], 'el otro se ajusta solo');
+    /* Sin la palomita, la de siempre */
+    mc.checked = false; mc.dispatchEvent(new Event('change'));
+    Pruebas.cierto($('#ofMfRep', div).classList.contains('hidden') && !$('#ofFacCard .fac-solo-chk', div).classList.contains('hidden') && valor.classList.contains('hidden') && boton() === 'Pasar a contabilidad',
+      'sin la palomita, todo como antes');
+    mc.checked = true; mc.dispatchEvent(new Event('change'));
+    Pruebas.igual([cabI.value, traI.value], ['500.001', '500.000'], 'al volver a ponerla, se reparte otra vez');
+    $('#ofFacNum', div).value = 'FE-5000'; $('#ofFacNum', div).dispatchEvent(new Event('input'));
+    Router.ir = () => {}; Shell.refrescar = () => {};
+    await VistaOrdenForm.guardar();
+    const x = Datos.orden(a.id), y = Datos.orden(b.id);
+    Pruebas.igual([x.estado, x.factura.numero, x.total, y.estado, y.factura.numero, y.total], ['CONTABILIDAD', 'FE-5000', 500001, 'CONTABILIDAD', 'FE-5000', 500000],
+      'guardadas las dos: ' + $('#ofErr', div).textContent);
+    return 'desde el tráiler: $ 500.001 + $ 500.000';
+  } finally { Router.ir = ir; Shell.refrescar = refrescar; Router.sucio = false; Combo.limpiar(); }
 });
 Pruebas.def('Entrada: «¿Olvidó su contraseña?» lleva al formulario del Panel, en esta pestaña y sin datos', async () => {
   const a = Sesion.olvido();
