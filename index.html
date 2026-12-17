@@ -2040,7 +2040,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.30.0',
+  version: '2.31.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -2986,6 +2986,8 @@ const Nube = {
       else this._almacen().removeItem(this.CLAVE);
     } catch (e) { /* sin almacenamiento: la sesión dura lo que la pestaña */ }
     this._memoria = s || null;
+    /* La marca del Panel de control y la corrida se van con la sesión */
+    if (!s) CierrePanel.olvidar();
   },
   _sesionDe(j, correo) {
     return { access_token: j.access_token, refresh_token: j.refresh_token,
@@ -3006,6 +3008,7 @@ const Nube = {
         : 'El servidor no dejó entrar: ' + (j.error_description || j.msg || j.message || 'error ' + r.status) + '.');
     }
     this.guardarSesion(this._sesionDe(j, correo));
+    CierrePanel.atar();
   },
   /* Cambia el pase del Panel de control por una sesión de esta pestaña.
      'ok', 'vencido' (ya se usó, venció o la cuenta está suspendida) o 'red' */
@@ -3020,6 +3023,7 @@ const Nube = {
     const j = r.ok ? await r.json().catch(() => null) : null;
     if (!j || !j.access_token) return 'vencido';
     this.guardarSesion(this._sesionDe(j));
+    CierrePanel.atar();
     return 'ok';
   },
   /* Renueva la sesión con su refresh_token. Sin red, sigue la que había; si el
@@ -3167,6 +3171,170 @@ const Nube = {
   async quitarArchivo(ruta) {
     try { const r = await this._archivo('DELETE', ruta); return r.ok; } catch (e) { return false; }
   }
+};
+
+/* La sesión de Facturación sigue a la del Panel de control y a la del
+   navegador (§5 bis y §5 ter de la puerta, los dos pedidos por Juan el
+   17/12/2026). Ninguna de las dos cookies sirve de credencial ni lleva datos
+   de nadie, y ni ellas, ni la marca, ni la corrida se mandan a ningún lado ni
+   van en registros.
+
+   §5 bis. «Cerrar sesión» en el Panel de control cierra también Facturación
+   en este navegador. Es «solo en este navegador»: ni el celular ni los otros
+   equipos. Mientras el panel tiene sesión aquí, pone la cookie «sg_panel» con
+   la huella de su sesión. Facturación solo la lee: nunca la escribe ni la
+   borra. Junto a su sesión, en el mismo almacenamiento, guarda una marca. Al
+   entrar, con pase o con clave, la marca toma la cookie de ese momento (o
+   queda vacía), y se va con la sesión. En cada revisión:
+   - con marca, si la cookie falta o es otra, se cierra;
+   - sin marca, si hay cookie, la adopta (así queda atada la que se abrió con
+     la clave antes de entrar al panel);
+   - sin las dos, todo sigue como antes.
+
+   §5 ter. Al cerrar el navegador, la sesión termina («de todos los modos»).
+   Ningún navegador avisa que se cerró (Edge vuelve a abrir las pestañas, o
+   sigue andando por detrás), así que cada página de SINUGRAVAS con sesión da
+   una señal mientras está abierta: la cookie de sesión «sg_vivo» =
+   <corrida>.<hora>, que escriben todas y nadie borra. La señal está viva si
+   tiene menos de 5 minutos (30 en celulares y tabletas). La corrida se guarda
+   junto a la sesión, como la marca:
+   1. al entrar, con pase o con clave, toma la corrida viva o empieza una;
+   2. al cargar con una sesión guardada (sin pase), antes de mostrar datos y
+      antes de la marca: si su corrida no es la viva, se cierra («el navegador
+      estuvo cerrado»);
+   3. adentro, en cada vuelta y al volver a la pestaña, toma la corrida viva
+      (si otra página empezó una) o revive la suya, y da la señal. Esto nunca
+      cierra: una pestaña dormida o un PC suspendido siguen abiertos. */
+const CierrePanel = {
+  CLAVE: APP.prefs + 'marcaPanel' + (DESDE_PANEL ? '.' + PESTANA : ''),
+  CORRIDA: APP.prefs + 'corrida' + (DESDE_PANEL ? '.' + PESTANA : ''),
+  /* El aviso del ingreso después de cerrar y recargar: sólo en esta pestaña */
+  AVISO: APP.prefs + 'cerroPanel',
+  TEXTO: 'Se cerró la sesión en el Panel de control.',
+  TEXTO_NAVEGADOR: 'La sesión se cerró porque el navegador estuvo cerrado.',
+  /* La señal también tiene su propio reloj, por si la revisión de cambios se demora */
+  CADA: 30000,
+  activo: false, cerrando: false, _marca: null, _oyendo: false,
+  cookie() {
+    const m = /(?:^|;\s*)sg_panel=([^;]*)/.exec(document.cookie);
+    return m && m[1] ? m[1] : null;
+  },
+  almacen() { return Nube._almacen(); },
+  /* Si otra pestaña cerró la sesión que comparten y se llevó la marca, esta
+     sigue con la última que vio: así también se cierra si el panel ya no está */
+  marca() {
+    let v = null;
+    try { v = this.almacen().getItem(this.CLAVE); } catch (e) { /* sin almacenamiento */ }
+    if (v) this._marca = v;
+    return v || this._marca;
+  },
+  guardar(v) {
+    this._marca = v || null;
+    try { if (v) this.almacen().setItem(this.CLAVE, v); else this.almacen().removeItem(this.CLAVE); } catch (e) { /* sin almacenamiento: dura lo que la pestaña */ }
+  },
+  /** La regla de cada revisión: true si hay que cerrar. Sin marca y con cookie, la adopta */
+  debeCerrar() {
+    const c = this.cookie(), m = this.marca();
+    if (!m) { if (c) this.guardar(c); return false; }
+    return c !== m;
+  },
+  /* ---- §5 ter: la señal de que hay una página de SINUGRAVAS abierta ---- */
+  /** ¿Celular o tableta? El dedo es el puntero principal */
+  tactil() { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } },
+  /** Minutos que dura viva la señal: 5, y 30 en celulares y tabletas */
+  vivoMin() { return this.tactil() ? 30 : 5; },
+  /** La corrida de la última señal, si es de hace menos de vivoMin minutos; si no, null */
+  corridaViva() {
+    const m = /(?:^|;\s*)sg_vivo=([0-9a-f]+)\.(\d+)/.exec(document.cookie);
+    return m && Date.now() - Number(m[2]) < this.vivoMin() * 60000 ? m[1] : null;
+  },
+  /** Con qué va la señal: en sinugravas.com, para todas sus páginas; en https, segura.
+      Sin Max-Age ni Expires: es de sesión, se acaba con el navegador */
+  atributos(lugar) {
+    return '; Path=/; SameSite=Lax' + (/(^|\.)sinugravas\.com$/i.test(lugar.hostname) ? '; Domain=sinugravas.com' : '') +
+      (lugar.protocol === 'https:' ? '; Secure' : '');
+  },
+  darSenal(c) { document.cookie = 'sg_vivo=' + c + '.' + Date.now() + this.atributos(location); },
+  corrida() { try { return this.almacen().getItem(this.CORRIDA); } catch (e) { return null; } },
+  guardarCorrida(c) {
+    try { if (c) this.almacen().setItem(this.CORRIDA, c); else this.almacen().removeItem(this.CORRIDA); } catch (e) { /* sin almacenamiento */ }
+  },
+  /** 1. Al entrar: la corrida viva, o una nueva de 16 letras hex al azar, y la señal */
+  unirse() {
+    const c = this.corridaViva() || Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+    this.guardarCorrida(c);
+    this.darSenal(c);
+  },
+  /** 3. Adentro: la corrida viva (si otra página empezó una) o la suya, y la señal. Nunca cierra */
+  latido() {
+    const c = this.corridaViva() || this.corrida();
+    if (c) { this.guardarCorrida(c); this.darSenal(c); }
+  },
+  /** Entró, con pase o con clave: queda atada a la sesión del panel de ahora (o a ninguna) y a la corrida viva */
+  atar() { this.guardar(this.cookie()); this.unirse(); },
+  /** La marca y la corrida se van con la sesión: «Salir», sin acceso, la sesión vencida o un cierre */
+  olvidar() { this.guardar(null); this.guardarCorrida(null); },
+  /** Al arrancar, con la sesión guardada y antes de mostrar datos. conPase: se
+      acaba de canjear y ya tomó la corrida. El aviso para el ingreso si la cerró; si no, '' */
+  async alCargar(conPase) {
+    if (!Nube.sesion()) return '';
+    let texto = '';
+    /* 2. Primero la señal: una sesión guardada de antes de cerrar el navegador */
+    if (!conPase) { const c = this.corrida(); if (!c || this.corridaViva() !== c) texto = this.TEXTO_NAVEGADOR; }
+    /* Después la marca: ya se cerró la sesión en el panel, o ya es otra */
+    if (!texto && this.debeCerrar()) texto = this.TEXTO;
+    if (texto) await Nube.salir();
+    return texto;
+  },
+  /** Si se acaba de cerrar por el panel, el aviso para el ingreso (una sola vez); si no, '' */
+  aviso() {
+    let v = null;
+    try { v = sessionStorage.getItem(this.AVISO); sessionStorage.removeItem(this.AVISO); } catch (e) { /* sin almacenamiento */ }
+    return !v ? '' : this.TEXTO + (v === 'sucio' ? ' Lo que estaba escribiendo sin guardar se perdió.' : '');
+  },
+  /* Con la plataforma abierta se revisa en cada vuelta de la revisión de
+     cambios (cada 10 s), cada 30 s con su propio reloj, al volver a la
+     pestaña y al volver con «Atrás» */
+  iniciar() {
+    this.activo = true;
+    this.latido();
+    if (this._oyendo) return;
+    this._oyendo = true;
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.revisar(); });
+    addEventListener('focus', () => this.revisar());
+    addEventListener('pageshow', () => this.revisar());
+    setInterval(() => this.revisar(), this.CADA);
+  },
+  /** true si se está cerrando: lo demás no sigue. Si no, da la señal de que sigue abierta */
+  revisar() {
+    if (this.cerrando) return true;
+    if (!this.activo || !Nube.sesion()) return false;
+    if (this.debeCerrar()) { this.cerrar(); return true; }
+    this.latido();
+    return false;
+  },
+  /* El mismo camino de «Salir», sin preguntar, porque ya se cerró en el panel:
+     - lo que va en camino a la nube termina primero;
+     - la sesión se cierra sólo aquí (scope=local) y se olvida con su marca,
+       aunque no haya red;
+     - al recargar no queda nada cargado.
+     El ingreso lo dice, con «Volver al Panel de control» */
+  async cerrar() {
+    if (this.cerrando) return;
+    this.cerrando = true;
+    const sucio = !!Router.sucio;
+    Router.sucio = false;
+    const capa = $('#sesion');
+    if (capa) capa.innerHTML = '<div class="ses"><div class="ses-caja">' + Sesion.marca() + '<div class="card"><div class="card-b">' +
+      '<div class="ses-estado" style="margin:0;font-size:12.5px"><span class="spin"></span>' + esc(this.TEXTO) + ' Cerrando Facturación…</div></div></div></div></div>';
+    const fin = Date.now() + 130000;
+    await Promise.race([HojaFlota.detener(), esperar(130000)]);
+    while (db && db._escribiendo && Date.now() < fin) await esperar(250);
+    try { sessionStorage.setItem(this.AVISO, sucio ? 'sucio' : 'si'); } catch (e) { /* sin almacenamiento: el ingreso sale sin el aviso */ }
+    await Nube.salir();
+    this.recargar();
+  },
+  recargar() { location.reload(); }
 };
 
 /* Cómo va cada colección a su tabla y de vuelta. Lo que tiene columna va en
@@ -11761,6 +11929,41 @@ const Pruebas = {
       _quieto: async () => {}, _programar: () => {}, _hechas: new Map(), _vista: true, _rota: false, _pedidas: new Set(), _todasEn: 0, resumen: null, disponible: true });
     try { return await fn(n); } finally { Object.assign(HojaFlota, antes); }
   },
+  /** Corre fn con cookies de mentira (g.tarro; g.cookie es la del Panel de control
+      y g.vivo(corrida, hace) pone la señal de otra página) y el almacenamiento de
+      la sesión de mentira (g.caja): la sesión, la marca, la corrida y las cookies
+      de verdad no se tocan, «Salir» y recargar sólo se cuentan. Todo vuelve como estaba */
+  async conPanel(fn) {
+    const caja = new Map(), tarro = new Map();
+    const alm = { getItem: k => (caja.has(k) ? caja.get(k) : null), setItem: (k, v) => { caja.set(k, String(v)); }, removeItem: k => { caja.delete(k); } };
+    const g = {
+      caja, tarro, escritas: [], salidas: 0, recargas: 0,
+      get cookie() { return tarro.has('sg_panel') ? tarro.get('sg_panel') : null; },
+      set cookie(v) { if (v) tarro.set('sg_panel', v); else tarro.delete('sg_panel'); },
+      vivo(c, hace) { if (c) tarro.set('sg_vivo', c + '.' + (Date.now() - (hace || 0))); else tarro.delete('sg_vivo'); }
+    };
+    const antes = { almacen: CierrePanel.almacen, recargar: CierrePanel.recargar, tactil: CierrePanel.tactil, _marca: CierrePanel._marca,
+      cerrando: CierrePanel.cerrando, activo: CierrePanel.activo };
+    const nube = { _almacen: Nube._almacen, _memoria: Nube._memoria, _fetch: Nube._fetch, salir: Nube.salir };
+    Object.defineProperty(document, 'cookie', { configurable: true,
+      get: () => [...tarro].map(([k, v]) => k + '=' + v).join('; '),
+      set: s => {
+        g.escritas.push(s);
+        const m = /^\s*([^=;\s]+)=([^;]*)/.exec(s);
+        if (m) { if (/;\s*max-age=0/i.test(s)) tarro.delete(m[1]); else tarro.set(m[1], m[2]); }
+      } });
+    Object.assign(CierrePanel, { almacen: () => alm, recargar: () => { g.recargas++; }, tactil: () => false, _marca: null, cerrando: false, activo: false });
+    Object.assign(Nube, { _almacen: () => alm, _memoria: null, salir: async () => { g.salidas++; Nube.guardarSesion(null); } });
+    try { return await fn(g); }
+    finally {
+      delete document.cookie;
+      Object.assign(CierrePanel, antes);
+      Object.assign(Nube, nube);
+      try { sessionStorage.removeItem(CierrePanel.AVISO); } catch (e) { /* sin almacenamiento */ }
+    }
+  },
+  /** Una sesión de mentira, que vence en una hora */
+  sesion() { return { access_token: 'x', refresh_token: 'y', expira: Date.now() + 3600000, correo: 'prueba@fact.test' }; },
   /** Espera a que algo se cumpla (la ventana de firmar tarda en armar la copia) */
   async hasta(fn, ms) {
     const fin = Date.now() + (ms || 5000);
@@ -11799,9 +12002,12 @@ const Pruebas = {
     Empresa.poner('SINUGRAVAS');
     const avisar = Canal.avisar;
     Canal.avisar = () => {};
-    /* Mientras corren, nada llega de la nube y se prueba con todos los permisos */
+    /* Mientras corren, nada llega de la nube y se prueba con todos los permisos.
+       Tampoco se revisa la sesión del Panel de control: las pruebas ponen una de mentira */
     await Sincro.detener();
     await HojaFlota.detener();
+    const cierre = CierrePanel.activo;
+    CierrePanel.activo = false;
     Permiso.acceso = null;
     const res = [];
     try {
@@ -11831,6 +12037,7 @@ const Pruebas = {
       HistoricoExcel.poner(real.historico);
       Autores.mapa = real.autores;
       Canal.avisar = avisar;
+      CierrePanel.activo = cierre;
       Sincro.seguir();
       HojaFlota.seguir();
       Shell.refrescar();
@@ -13765,6 +13972,193 @@ Pruebas.def('Entrada: «¿Olvidó su contraseña?» lleva al formulario del Pane
   Pruebas.cierto(!/target=|@|\?|&/.test(a.replace('¿Olvidó su contraseña?', '')), 'en esta misma pestaña, sin el correo ni otros datos');
   return 'enlace al Panel';
 });
+Pruebas.def('Panel: la cookie del Panel de control se lee sola entre las demás', async () => {
+  const leer = c => {
+    Object.defineProperty(document, 'cookie', { configurable: true, get: () => c });
+    try { return CierrePanel.cookie(); } finally { delete document.cookie; }
+  };
+  Pruebas.igual([leer(''), leer('sg_panel=abc123'), leer('otra=1; sg_panel=abc123; x=2'), leer('sg_panel='), leer('xsg_panel=1'), leer('sg_panelx=1; tema=dark')],
+    [null, 'abc123', 'abc123', null, null, null]);
+  Pruebas.cierto(typeof document.cookie === 'string' && !Object.getOwnPropertyDescriptor(document, 'cookie'), 'la cookie de verdad vuelve a quedar');
+  return 'sg_panel';
+});
+Pruebas.def('Panel: «Cerrar sesión» en el Panel de control cierra Facturación en este navegador, y sin cookie todo sigue como antes', async () => Pruebas.conPanel(async g => {
+  const P = CierrePanel;
+  /* i. Un navegador que nunca abrió el panel: entrar no deja marca y no hay nada que cerrar */
+  P.atar();
+  Pruebas.igual([P.marca(), P.debeCerrar(), g.caja.has(P.CLAVE)], [null, false, false], 'sin cookie, como antes');
+  /* h. Entró con su clave antes que al panel: al aparecer la cookie, la adopta, junto a la sesión */
+  g.cookie = 'aaa111';
+  Pruebas.igual([P.debeCerrar(), g.caja.get(P.CLAVE)], [false, 'aaa111'], 'la adopta');
+  Pruebas.igual(P.debeCerrar(), false, 'con la misma, sigue');
+  /* f. Se cerró la sesión en el panel: la cookie ya no está */
+  g.cookie = null;
+  Pruebas.igual(P.debeCerrar(), true, 'sin la cookie, se cierra');
+  /* j. Otra sesión del panel */
+  g.cookie = 'bbb222';
+  Pruebas.igual(P.debeCerrar(), true, 'con otra, se cierra');
+  /* Un ingreso nuevo toma la de ese momento */
+  P.atar();
+  Pruebas.igual([P.marca(), P.debeCerrar()], ['bbb222', false], 'al entrar, la de ahora');
+  /* Otra pestaña cerró la sesión que comparten y se llevó la marca: esta sigue con la que vio */
+  g.caja.delete(P.CLAVE);
+  Pruebas.igual(P.debeCerrar(), false, 'con la misma cookie sigue');
+  g.cookie = null;
+  Pruebas.igual(P.debeCerrar(), true, 'y si el panel cerró, esta también se cierra');
+  /* La marca se va con la sesión: «Salir», sin acceso o la sesión vencida */
+  g.cookie = 'ccc333';
+  Nube.guardarSesion(Pruebas.sesion());
+  P.atar();
+  Pruebas.igual(g.caja.get(P.CLAVE), 'ccc333', 'atada al entrar');
+  Nube.guardarSesion(null);
+  Pruebas.igual([g.caja.has(P.CLAVE), P.marca(), g.caja.has(P.CORRIDA)], [false, null, false], 'olvidar la sesión se lleva la marca y la corrida');
+  return 'sin cookie: igual · sin marca: la adopta · sin la cookie o con otra: se cierra';
+}));
+Pruebas.def('Panel: al entrar con la clave o con el pase, la sesión queda atada a la del Panel de control de ese momento', async () => Pruebas.conPanel(async g => {
+  const P = CierrePanel;
+  const respuesta = { access_token: 'x', refresh_token: 'y', expires_in: 3600, user: { email: 'prueba@fact.test' } };
+  Nube._fetch = async () => ({ ok: true, status: 200, json: async () => respuesta });
+  g.cookie = 'aaa111';
+  await Nube.entrar('prueba@fact.test', 'una clave de mentira');
+  Pruebas.igual([Nube.correo(), g.caja.get(P.CLAVE)], ['prueba@fact.test', 'aaa111'], 'con la clave');
+  Pruebas.cierto(/^[0-9a-f]{16}$/.test(P.corrida()) && P.corridaViva() === P.corrida(), 'con la clave y sin otra página abierta: una corrida nueva, con su señal');
+  g.cookie = null;
+  g.vivo('0123456789abcdef', 3000);
+  Pruebas.igual(await Nube.canjearPase('un pase de mentira'), 'ok');
+  Pruebas.igual([g.caja.has(P.CLAVE), P.marca(), P.corrida()], [false, null, '0123456789abcdef'], 'con el pase y sin cookie: sin marca, con la corrida del panel');
+  g.cookie = 'bbb222';
+  await Nube.canjearPase('otro pase de mentira');
+  Pruebas.igual(P.marca(), 'bbb222', 'con el pase: la de ahora');
+  return 'clave y pase';
+}));
+Pruebas.def('Panel: al abrir Facturación con la sesión guardada y el panel ya cerrado, sale el ingreso sin traer datos', async () => Pruebas.conPanel(async g => {
+  const P = CierrePanel;
+  Nube.guardarSesion(Pruebas.sesion());
+  P.atar();
+  Pruebas.igual([await P.alCargar(), g.salidas], ['', 0], 'sin cookie y sin marca: entra como antes');
+  g.cookie = 'aaa111';
+  P.atar();
+  Pruebas.igual([await P.alCargar(), g.salidas], ['', 0], 'el panel sigue abierto: entra');
+  /* g. Cerró sesión en el panel y volvió a abrir Facturación: se cierra antes de traer nada */
+  g.cookie = null;
+  Pruebas.igual([await P.alCargar(), g.salidas, Nube.sesion()], [P.TEXTO, 1, null], 'se cierra aquí');
+  Pruebas.igual([await P.alCargar(), g.salidas], ['', 1], 'sin sesión guardada, el ingreso de siempre');
+  return 'antes de mostrar datos';
+}));
+Pruebas.def('Panel: al cerrarse por el Panel de control va por el camino de «Salir»: termina lo que se guarda, cierra solo aquí y el ingreso lo dice', async () => Pruebas.conPanel(async g => {
+  const P = CierrePanel, capa = $('#sesion'), antes = capa.innerHTML, sucio = Router.sucio, escribiendo = db._escribiendo;
+  try {
+    g.cookie = 'aaa111';
+    Nube.guardarSesion(Pruebas.sesion());
+    P.atar();
+    g.cookie = null;
+    Pruebas.igual([P.revisar(), g.salidas], [false, 0], 'antes de arrancar (y mientras corren las pruebas) no revisa');
+    P.activo = true;
+    db._escribiendo = 1;
+    Router.sucio = true;
+    Pruebas.igual(P.revisar(), true, 'empieza a cerrar');
+    Pruebas.cierto(capa.textContent.includes('Se cerró la sesión en el Panel de control.'), 'lo dice mientras cierra, y tapa la pantalla');
+    await esperar(400);
+    Pruebas.igual([g.salidas, g.recargas, P.revisar()], [0, 0, true], 'espera lo que va en camino a la nube');
+    db._escribiendo = 0;
+    await Pruebas.hasta(() => g.recargas === 1);
+    Pruebas.igual([g.salidas, Nube.sesion(), g.caja.has(P.CLAVE), g.caja.has(P.CORRIDA), Router.sucio], [1, null, false, false, false],
+      'sale sólo aquí y olvida la sesión, su marca y su corrida, sin preguntar');
+    Pruebas.igual(P.aviso(), 'Se cerró la sesión en el Panel de control. Lo que estaba escribiendo sin guardar se perdió.', 'el ingreso lo dice');
+    Pruebas.igual(P.aviso(), '', 'una sola vez');
+    return 'como «Salir»';
+  } finally { capa.innerHTML = antes; Router.sucio = sucio; db._escribiendo = escribiendo; }
+}));
+Pruebas.def('Panel: la señal «sg_vivo» de que hay una página de SINUGRAVAS abierta: viva 5 minutos (30 en celulares y tabletas), de sesión y para todo sinugravas.com', async () => Pruebas.conPanel(async g => {
+  const P = CierrePanel, c = '0123456789abcdef';
+  Pruebas.igual(P.corridaViva(), null, 'sin señal');
+  g.vivo(c, 60000);
+  Pruebas.igual(P.corridaViva(), c, 'de hace un minuto: viva');
+  g.vivo(c, 299000);
+  Pruebas.igual(P.corridaViva(), c, 'de hace casi 5 minutos: viva');
+  g.vivo(c, 6 * 60000);
+  Pruebas.igual(P.corridaViva(), null, 'de hace 6 minutos: el navegador estuvo cerrado');
+  P.tactil = () => true;
+  Pruebas.igual([P.vivoMin(), P.corridaViva()], [30, c], 'en celulares y tabletas dura 30 minutos');
+  g.vivo(c, 31 * 60000);
+  Pruebas.igual(P.corridaViva(), null, 'y no más');
+  P.tactil = () => false;
+  g.tarro.set('sg_vivo', 'NO-HEX.' + Date.now());
+  Pruebas.igual(P.corridaViva(), null, 'una señal mal hecha no cuenta');
+  g.tarro.set('sg_vivo', c);
+  Pruebas.igual(P.corridaViva(), null, 'sin la hora, tampoco');
+  g.tarro.delete('sg_vivo');
+  g.tarro.set('xsg_vivo', c + '.' + Date.now());
+  Pruebas.igual(P.corridaViva(), null, 'ni otra cookie de nombre parecido');
+  g.tarro.delete('xsg_vivo');
+  Pruebas.igual([
+    P.atributos({ hostname: 'facturacion.sinugravas.com', protocol: 'https:' }),
+    P.atributos({ hostname: 'sinugravas.com', protocol: 'https:' }),
+    P.atributos({ hostname: '127.0.0.1', protocol: 'http:' }),
+    P.atributos({ hostname: 'sinugravas.com.otro.co', protocol: 'https:' }),
+    P.atributos({ hostname: 'xsinugravas.com', protocol: 'https:' })
+  ], [
+    '; Path=/; SameSite=Lax; Domain=sinugravas.com; Secure',
+    '; Path=/; SameSite=Lax; Domain=sinugravas.com; Secure',
+    '; Path=/; SameSite=Lax',
+    '; Path=/; SameSite=Lax; Secure',
+    '; Path=/; SameSite=Lax; Secure'
+  ], 'para todo sinugravas.com y segura en https; en local, sin Domain ni Secure; otro dominio, sin Domain');
+  P.darSenal('fedcba9876543210');
+  const escrita = g.escritas[g.escritas.length - 1];
+  Pruebas.cierto(/^sg_vivo=fedcba9876543210\.\d{13}; Path=\/; SameSite=Lax/.test(escrita) && !/max-age|expires/i.test(escrita), 'de sesión: sin Max-Age ni Expires');
+  Pruebas.igual(P.corridaViva(), 'fedcba9876543210', 'y queda viva');
+  return '5 min · 30 en celulares · de sesión';
+}));
+Pruebas.def('Panel: al cerrar el navegador, la sesión termina: al cargar se cierra si su corrida no es la viva; adentro nunca se cierra, toma la corrida nueva', async () => Pruebas.conPanel(async g => {
+  const P = CierrePanel, entrar = () => { Nube.guardarSesion(Pruebas.sesion()); P.atar(); };
+  /* 1. Entra con la clave y no hay otra página abierta: empieza una corrida y da la señal */
+  entrar();
+  const c1 = P.corrida();
+  Pruebas.cierto(/^[0-9a-f]{16}$/.test(c1) && P.corridaViva() === c1, 'una corrida nueva, de 16 letras hex, con su señal');
+  /* k. Recargar dentro de la misma corrida */
+  Pruebas.igual([await P.alCargar(), g.salidas], ['', 0], 'k. recargar: sigue adentro');
+  /* l. El navegador estuvo cerrado: la señal es de hace 6 minutos, o no hay */
+  g.vivo(c1, 6 * 60000);
+  Pruebas.igual([await P.alCargar(), g.salidas, Nube.sesion(), P.corrida()], [P.TEXTO_NAVEGADOR, 1, null, null], 'l. señal vieja: se cierra sin traer datos y se lleva la corrida');
+  entrar();
+  Pruebas.cierto(P.corrida() !== c1, 'al volver a entrar, otra corrida');
+  g.vivo(null);
+  Pruebas.igual(await P.alCargar(), P.TEXTO_NAVEGADOR, 'l. sin señal: también');
+  /* m. Al abrir, la señal viva es de otra corrida: el panel empezó otra después de cerrar el navegador */
+  entrar();
+  g.vivo('aaaaaaaaaaaaaaaa', 1000);
+  Pruebas.igual(await P.alCargar(), P.TEXTO_NAVEGADOR, 'm. otra corrida: se cierra');
+  /* o. Una sesión guardada de antes de este cambio, sin corrida */
+  Nube.guardarSesion(Pruebas.sesion());
+  Pruebas.igual([P.corrida(), await P.alCargar()], [null, P.TEXTO_NAVEGADOR], 'o. sin corrida: se cierra una vez');
+  /* n. Con pase: toma la corrida del panel, y al cargar no se vuelve a mirar la señal */
+  entrar();
+  Pruebas.igual([P.corrida(), await P.alCargar(true)], ['aaaaaaaaaaaaaaaa', ''], 'n. con pase: la del panel');
+  /* Primero la señal y después la marca: el aviso es el del navegador y se sale una sola vez */
+  g.cookie = 'ppp111';
+  entrar();
+  g.cookie = null;
+  g.vivo(null);
+  const salidas = g.salidas;
+  Pruebas.igual([await P.alCargar(), g.salidas - salidas], [P.TEXTO_NAVEGADOR, 1], 'primero la señal');
+  /* 3. Adentro nunca se cierra: toma la corrida que empezó otra página, o revive la suya */
+  entrar();
+  P.activo = true;
+  g.vivo('cccccccccccccccc', 1000);
+  Pruebas.igual([P.revisar(), P.corrida(), g.salidas - salidas], [false, 'cccccccccccccccc', 1], 'm. con la página abierta: toma la corrida nueva y sigue');
+  g.vivo('cccccccccccccccc', 20 * 60000);
+  Pruebas.igual([P.revisar(), P.corridaViva(), g.salidas - salidas], [false, 'cccccccccccccccc', 1], 'una pestaña dormida 20 minutos sigue, y revive su señal');
+  g.vivo(null);
+  Pruebas.igual([P.revisar(), P.corridaViva()], [false, 'cccccccccccccccc'], 'sin señal, la vuelve a dar');
+  /* «Salir» se lleva la corrida y la marca, y no toca las cookies */
+  const cookies = JSON.stringify([...g.tarro]);
+  Nube.guardarSesion(null);
+  Pruebas.igual([P.corrida(), P.marca(), JSON.stringify([...g.tarro])], [null, null, cookies], 'salir: sin corrida ni marca; las cookies quedan');
+  g.vivo(null);
+  Pruebas.igual([P.revisar(), g.tarro.has('sg_vivo')], [false, false], 'sin sesión, no da señal');
+  return 'k · l · m · n · o';
+}));
 Pruebas.def('PDF del mantenimiento: cada número abre en Flota su «Ver PDF», con un pase del Panel', async ({ p1 }) => {
   const q = await Pruebas.vehiculo();
   const o = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: q.id }));
@@ -14381,12 +14775,18 @@ const Sesion = {
      persona puede hacer (Permiso.acceso). Si vino del Panel de control con un
      pase, primero se cambia por la sesión de esta pestaña: sin pantallas. */
   async iniciar() {
-    let aviso = '';
+    /* Si se acaba de cerrar por el Panel de control, el ingreso lo dice */
+    let aviso = CierrePanel.aviso();
     if (PASE) {
       const r = await Nube.canjearPase(PASE);
       if (r === 'vencido') aviso = 'El enlace del Panel de control ya se usó o venció. Vuelva al panel y entre otra vez, o ingrese con su contraseña.';
       else if (r === 'red') aviso = 'No hubo conexión para usar el enlace del Panel de control. Revise el internet y vuelva a entrar desde el panel, o ingrese con su contraseña.';
     }
+    /* La sesión guardada, antes de mostrar datos: si el navegador estuvo
+       cerrado, o si quedó atada a una sesión del Panel de control que ya se
+       cerró (o que ya es otra), se cierra aquí también */
+    const cerro = await CierrePanel.alCargar(!!PASE);
+    if (cerro) aviso = cerro;
     if (!(await Nube.token())) await this.pedir(aviso);
     for (;;) {
       let acc;
@@ -14472,6 +14872,10 @@ const Sincro = {
   pronto() { this.programar(400); },
   /** Revisa ahora. aviso: lo pidió la persona, y se le dice cómo quedó */
   ya(aviso) {
+    /* En cada vuelta, también si la pestaña está oculta: ¿se cerró la sesión en
+       el Panel de control? Si no, la señal de que sigue abierta. Las cookies no
+       gastan red */
+    if (CierrePanel.revisar()) return Promise.resolve(false);
     if (this.ocupado) return this.ocupado;
     if (this.pausa || !db || !db.nube || (document.hidden && !aviso)) { this.programar(); return Promise.resolve(false); }
     this.ocupado = (async () => {
@@ -14668,6 +15072,7 @@ async function arrancar() {
     Bus.on('datos:cambio', U.debounce(() => Shell.refrescar(), 120));
     Bus.on('configuracion:cambio', U.debounce(() => Shell.refrescar(), 120));
     Sincro.iniciar();
+    CierrePanel.iniciar();
     HojaFlota.iniciar();
     if (HistoricoExcel.error) {
       const falta = HistoricoExcel.error.sql === 'PGRST205' || /historico/.test(HistoricoExcel.error.message || '');
