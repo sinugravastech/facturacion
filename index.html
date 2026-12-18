@@ -968,6 +968,15 @@ html:has(.modal-bd .ff){overflow:hidden;scrollbar-gutter:stable}
 .mant-pdf:hover{color:var(--accent);text-decoration-style:solid}
 .mant-pdf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .or-para-m .mant-sep{color:var(--text-3)}
+/* Con quién entró en Flota, al lado de «Para» (Juan, 18/12/2026: «una tarjetita
+   adicional que diga entró con tráiler tal y la placa»). Con borde de rayas: es el
+   otro vehículo. Cada orden suya abre la suya */
+.or-paras{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px}
+.or-para.or-junto{border-style:dashed}
+.or-junto a{color:inherit;text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px}
+.or-junto a:hover{color:var(--accent);text-decoration-style:solid}
+.or-junto a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.or-junto .mant-sep{margin-left:-5px}
 .hj-fila.hj-eq .hj-lbl{background:var(--accent-soft);color:var(--accent);font-size:11px}
 .hj-fila.hj-eq .hj-val{background:var(--accent-soft)}
 .hj-eq .hj-campo .inp{height:38px;font-size:15px}
@@ -1206,6 +1215,13 @@ html[data-theme="dark"] .pr-ok{color:var(--ok-500)}
 .dp-mant{flex:0 0 auto;border:1.5px solid #000;border-radius:1.5mm;padding:.4mm 2.4mm;background:#fff;text-align:center;line-height:1.15}
 .dp-mant small{display:block;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#333}
 .dp-mant b{display:block;font-family:Consolas,"Courier New",monospace;font-size:11pt;font-weight:800;letter-spacing:.3px;white-space:nowrap}
+/* Con quién entró en Flota, después de la placa (Juan, 18/12/2026: «entró con
+   tráiler tal y la placa»), con borde de rayas: es el otro vehículo. Sólo sale si
+   la orden entró con su pareja: entonces cambia la hoja y con ella su huella, así
+   que esta regla nueva no necesita subirle a HojaFlota.DISENO */
+.dp-junto{flex:0 0 auto;border:1.5px dashed #000;border-radius:1.5mm;padding:.4mm 2.4mm;background:#fff;text-align:center;line-height:1.15}
+.dp-junto small{display:block;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#333}
+.dp-junto b{display:block;font-family:Consolas,"Courier New",monospace;font-size:11pt;font-weight:800;letter-spacing:.3px;white-space:nowrap}
 .dp-sec{border:1.2px solid #000;border-top:none}
 .dp-sec-t{background:#e6e6e6;padding:1.2mm 3mm;font-size:8pt;font-weight:800;text-transform:uppercase;
   letter-spacing:.4px;border-bottom:1px solid #000}
@@ -2040,7 +2056,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.31.0',
+  version: '2.32.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -4788,15 +4804,19 @@ const Sello = {
       su placa; en la del tráiler, CABEZOTE. Si Flota no manda la placa, la del equipo
       de la otra orden */
   pareja(o) {
+    const p = this.parejaPlacas(o);
+    return p ? { l: p.r.size > 1 ? 'CON' : p.r.has('remolque') ? 'TRÁILER' : 'CABEZOTE', v: p.v.join(' Y ') } : null;
+  },
+  /** Las placas de con quién entró, sin repetir, y sus papeles ({ v, r }), o null.
+      Las usan el sello y la hoja impresa (Parejas.impreso) */
+  parejaPlacas(o) {
     const l = Parejas.partes(o);
     const v = Array.from(new Set(l.map(q => {
       if (q.placa) return this.equipo({ placa: q.placa }).v;
       const e = q.ordenes[0] && EquipoService.porId(q.ordenes[0].equipoId);
       return e ? this.equipo(e).v : '';
     }).filter(Boolean)));
-    if (!v.length) return null;
-    const r = new Set(l.map(q => q.rol));
-    return { l: r.size > 1 ? 'CON' : r.has('remolque') ? 'TRÁILER' : 'CABEZOTE', v: v.join(' Y ') };
+    return v.length ? { v, r: new Set(l.map(q => q.rol)) } : null;
   },
   /** La copia sellada, en bytes de PDF. base: la de preparar; d: empresa,
       firma (PNG o null), nombre, equipo ({ l, v }), orden, fecha (dd/mm/aaaa)
@@ -5990,12 +6010,17 @@ const Mantenimientos = {
    sigue igual, sin la línea. */
 const Parejas = {
   mapa: new Map(),          // id de la orden → { con, rol, placa }
+  /* '' todavía no se sabe · 'listo' ya llegó · 'falta' no está la función en la nube */
+  estado: '',
   CADA: 5 * 60000,
   AL_ABRIR: 60000,
   REINTENTO: 30000,
   _cuando: 0, _fallo: false, _pidiendo: null, _firma: '[]', _aviso: false,
   /** Lo de una orden (con quién entró), o null */
   de(o) { return (o && !o.excel && this.mapa.get(o.id)) || null; },
+  /** ¿Ya se sabe con quién entró cada una? Mientras tanto no se tocan las hojas que
+      ve Flota: desde la 2.32.0 lo llevan impreso (ver HojaFlota) */
+  listo() { return this.estado !== ''; },
   /** Trae las parejas si pasaron cinco minutos (forzar: ya; si falló, al medio minuto). true si algo cambió */
   traer(forzar) {
     if (!db || !db.nube) return Promise.resolve(false);
@@ -6010,9 +6035,12 @@ const Parejas = {
         return this.poner(r);
       } catch (e) {
         /* Sin el 046 se sigue sin la línea y se pregunta cada cinco minutos. Lo que ya
-           había llegado no se borra: Flota puede estarla cambiando */
-        if (NubeAdapter.faltaFuncion(e)) bien = true;
-        else if (!this._aviso) {
+           había llegado no se borra: Flota puede estarla cambiando. Si nunca llegó, las
+           hojas que ve Flota se hacen sin la casilla */
+        if (NubeAdapter.faltaFuncion(e)) {
+          bien = true;
+          if (this.estado === '') { this.estado = 'falta'; Bus.emit('parejas:cambio'); }
+        } else if (!this._aviso) {
           this._aviso = true;
           console.warn('No se trajeron de Flota las órdenes del cabezote y su tráiler:', e);
         }
@@ -6034,10 +6062,12 @@ const Parejas = {
       });
     }
     const firma = JSON.stringify([...nuevo].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
-    if (firma === this._firma) return false;
-    this.mapa = nuevo;
-    this._firma = firma;
-    return true;
+    const cambio = firma !== this._firma, primera = this.estado !== 'listo';
+    this.estado = 'listo';
+    if (cambio) { this.mapa = nuevo; this._firma = firma; }
+    /* La primera respuesta, aunque no traiga nada, deja trabajar a las hojas de Flota */
+    if (cambio || primera) Bus.emit('parejas:cambio');
+    return cambio;
   },
   /** Lo pide sin hacer esperar a nadie y, si algo cambió, vuelve a pintar lo que se ve */
   refrescar(forzar) {
@@ -6074,6 +6104,26 @@ const Parejas = {
     return '<dt>Entró con</dt><dd>' + l.map(q => esc(q.quien) + (q.ordenes.length ? ' · ' + q.ordenes.map(b =>
       '<a class="mono fw7" href="#/orden/' + attr(b.id) + '">' + esc(Modelo.codigo(b)) + '</a>').join(', ') : '')).join('<br>') +
       ' <span class="txt-3">· entraron juntos en Flota</span></dd>';
+  },
+  /** En la orden, al lado de «Para», la tarjetita de con quién entró (Juan, 18/12/2026:
+      «una tarjetita adicional que diga entró con tráiler tal y la placa»): «Entró con el
+      tráiler R79319 · OS-292-26». Cada orden del otro vehículo abre la suya; la que aquí
+      no se ve, no sale */
+  tarjeta(o) {
+    const l = this.partes(o);
+    if (!l.length) return '';
+    return '<div class="or-para or-junto">' + Icon('link', '', 16) + '<span>Entró con</span>' +
+      l.map(q => '<b>' + esc(q.quien) + '</b>' + (q.ordenes.length ? '<em class="or-para-m" style="font-style:normal">' + Icon('doc', '', 13) +
+        q.ordenes.map(b => '<a href="#/orden/' + attr(b.id) + '">' + esc(Modelo.codigo(b)) + '</a>').join('<span class="mant-sep">, </span>') + '</em>' : ''))
+        .join('<small>y</small>') + '</div>';
+  },
+  /** En la hoja impresa, después de la placa: { l: 'Entró con el tráiler', v: ['R79319'] },
+      o null. Las placas, como en el sello */
+  impreso(o) {
+    const p = Sello.parejaPlacas(o);
+    if (!p) return null;
+    const mas = p.v.length > 1;
+    return { l: 'Entró con' + (p.r.size > 1 ? '' : p.r.has('remolque') ? (mas ? ' los tráileres' : ' el tráiler') : (mas ? ' los cabezotes' : ' el cabezote')), v: p.v };
   },
   /** Los grupos de una lista: las que entraron juntas y están en ella (id → número de grupo) */
   _grupos(lista) {
@@ -8094,10 +8144,13 @@ const VistaOrden = {
     const prov = Datos.prov(o.proveedorId);
     const eq = Datos.equipo(o.equipoId), mant = Mantenimientos.chip(o);
     const recargar = () => Router.resolver(true);
+    const para = eq ? '<div class="or-para">' + Icon(EquipoService.icono(eq), '', 16) + '<span>Para</span><b>' + esc(eq.nombre) + '</b>' +
+      (EquipoService.sub(eq) ? '<small>' + esc(EquipoService.sub(eq)) + '</small>' : '') + mant + '</div>' : mant ? '<div class="or-para">' + mant + '</div>' : '';
+    /* Si entró con su pareja en Flota, la tarjetita de con quién, al lado */
+    const con = Parejas.tarjeta(o);
     let h = '<div class="page-head"><div><h1><button class="ph-back" id="odVolver" aria-label="Volver" data-tip="Volver">' + Icon('back', '', 16) + '</button>' +
       esc(TIPOS[o.tipo].t) + ' <span class="mono">N.º ' + esc(Modelo.codigo(o)) + '</span> ' + Comp.selEstado(o) + '</h1>' +
-      (eq ? '<div class="or-para">' + Icon(EquipoService.icono(eq), '', 16) + '<span>Para</span><b>' + esc(eq.nombre) + '</b>' +
-        (EquipoService.sub(eq) ? '<small>' + esc(EquipoService.sub(eq)) + '</small>' : '') + mant + '</div>' : mant ? '<div class="or-para">' + mant + '</div>' : '') +
+      (con ? '<div class="or-paras">' + para + con + '</div>' : para) +
       '<div class="ph-sub">' + esc(Fecha.larga(o.fecha)) + ' · ' + esc(Modelo.nombreProveedor(o)) + ' · ' +
       Txt.plural(o.items.length, 'artículo') + (Modelo.autor(o) ? ' · hecha por <b>' + esc(Modelo.autor(o)) + '</b>' : '') + '</div></div><div class="ph-actions">' +
       '<button class="btn" id="odCopiar" data-tip="Para pegarla en WhatsApp o en un correo">' + Icon('image', '', 14) + 'Copiar imagen</button>' +
@@ -11016,7 +11069,7 @@ const Documento = {
     const t = Modelo.totales(o);
     const items = (o.items || []).filter(Modelo.itemValido);
     const filas = Math.max(items.length, (+d.filasMinimas || 0) - (opts.sinAjuste ? 0 : this.vaciasQueSobran(o, opts)));
-    const eq = Datos.equipo(o.equipoId), mant = Mantenimientos.de(o);
+    const eq = Datos.equipo(o.equipoId), mant = Mantenimientos.de(o), con = Parejas.impreso(o);
     const num = Modelo.codigo(o, o.numero || Consecutivo.vistaPrevia(o.fecha));
     const saludo = { COMPRA: d.saludoCompra, PEDIDO: d.saludoCompra, SERVICIO: d.saludoServicio, COTIZACION: d.saludoCotizacion }[o.tipo] || '';
     /* La firma de quien la hizo, como está hoy en Configuración (o la del firmante de antes) */
@@ -11040,7 +11093,8 @@ const Documento = {
       h += '<div class="dp-para">' + Icon(EquipoService.icono(eq), '', 24) + '<div class="dp-para-t"><small>Equipo o destino' + (detalle ? ' · ' + esc(detalle) : '') + '</small>' +
         '<b>' + esc(eq.nombre) + '</b></div>' +
         (mant ? '<div class="dp-mant"><small>Mantenimiento</small><b>' + mant.split(/\s*,\s*/).map(esc).join('<br>') + '</b></div>' : '') +
-        (eq.placa ? '<div class="dp-placa">' + esc(eq.placa) + '</div>' : '') + '</div>';
+        (eq.placa ? '<div class="dp-placa">' + esc(eq.placa) + '</div>' : '') +
+        (con ? '<div class="dp-junto"><small>' + esc(con.l) + '</small><b>' + con.v.map(esc).join('<br>') + '</b></div>' : '') + '</div>';
     }
     h += '<div class="dp-sec"><div class="dp-sec-t">Señor(es)</div><div class="dp-fields">' +
       '<div class="dp-f full"><label>Proveedor</label><span class="fuerte">' + esc(f.nombre || '') + '</span></div>' +
@@ -11048,6 +11102,7 @@ const Documento = {
       '<div class="dp-f"><label>Contacto</label><span>' + esc(f.contacto || '') + '</span></div><div class="dp-f"><label>Correo</label><span>' + esc(f.correo || '') + '</span></div>' +
       '<div class="dp-f full ult"><label>Dirección</label><span>' + esc([f.direccion, f.ciudad].filter(Boolean).join(', ')) + '</span></div></div></div>';
     h += '<div class="dp-asunto"><b>ASUNTO: ' + esc(TIPOS[o.tipo].asunto) + ' N.º ' + esc(num) + '</b>' + (o.referencia ? ' · Ref.: ' + esc(o.referencia) : '') + (mant && !eq ? ' · Mantenimiento: ' + esc(mant) : '') +
+      (con && !eq ? ' · ' + esc(con.l) + ' ' + esc(con.v.join(', ')) : '') +
       '<br>' + esc(saludo) + ' ' + esc(d.intro) + '</div>';
     /* La columna del descuento sólo sale si algún artículo lo tiene */
     const conDto = items.some(it => Modelo.descuento(it) > 0);
@@ -11270,10 +11325,12 @@ const HojaFlota = {
   },
   /** La huella de la hoja: va en el nombre del archivo. Se guarda mientras no
       cambie la orden, la configuración, el proveedor (si la orden no trae sus
-      datos), lo que se imprime del equipo ni el consecutivo de su mantenimiento */
+      datos), lo que se imprime del equipo, el consecutivo de su mantenimiento ni con
+      quién entró (Parejas.impreso) */
   huella(o) {
     const eq = Datos.equipo(o.equipoId) || {};
-    const k = [Datos.cfg, o.proveedor ? null : Datos.prov(o.proveedorId), [eq.nombre, eq.tipo, eq.clase, eq.detalle, eq.placa].join('|'), Mantenimientos.de(o)];
+    const k = [Datos.cfg, o.proveedor ? null : Datos.prov(o.proveedorId), [eq.nombre, eq.tipo, eq.clase, eq.detalle, eq.placa].join('|'), Mantenimientos.de(o),
+      JSON.stringify(Parejas.impreso(o))];
     const c = this._cache.get(o);
     if (c && c.k.every((x, i) => x === k[i])) return c.h;
     const s = this.DISENO + '|' + Documento.html(o, { sinAjuste: true, huella: true });
@@ -11303,7 +11360,7 @@ const HojaFlota = {
   /** ¿Revisa todas? El administrador, en un computador, con los vehículos de Flota a la mano */
   revisora() { return Permiso.puede('eliminar') && Flota.disponible && !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches); },
   iniciar() {
-    ['ordenes:cambio', 'configuracion:cambio', 'equipos:cambio', 'proveedores:cambio', 'mantenimientos:cambio'].forEach(e => Bus.on(e, () => this.revisar()));
+    ['ordenes:cambio', 'configuracion:cambio', 'equipos:cambio', 'proveedores:cambio', 'mantenimientos:cambio', 'parejas:cambio'].forEach(e => Bus.on(e, () => this.revisar()));
     this.revisar(8000);
   },
   /** Después de guardar: las órdenes que se guardaron o se borraron */
@@ -11336,10 +11393,10 @@ const HojaFlota = {
     try {
       for (;;) {
         if (!this.activa()) { this._pedidas.clear(); break; }
-        /* Mientras no se sepa si las órdenes llevan consecutivo de Flota no se toca
-           ninguna hoja: dos computadores, uno que lo sabe y otro que no, las
-           rehacían una y otra vez. Lo que se pidió queda esperando */
-        if (!Mantenimientos.listo()) { espera = true; break; }
+        /* Mientras no se sepa si las órdenes llevan consecutivo de Flota, ni con quién
+           entró cada una, no se toca ninguna hoja: dos computadores, uno que lo sabe y
+           otro que no, las rehacían una y otra vez. Lo que se pidió queda esperando */
+        if (!Mantenimientos.listo() || !Parejas.listo()) { espera = true; break; }
         if (this._pedidas.size) {
           const id = this._pedidas.values().next().value;
           this._pedidas.delete(id);
@@ -11462,6 +11519,7 @@ const HojaFlota = {
     if (this.disponible === false) return 'falta correr el 214_facturacion_hoja_para_flota.sql en Supabase';
     if (!this.revisora()) return 'las pone al día el computador del administrador';
     if (!Mantenimientos.listo()) return 'esperando los consecutivos de los mantenimientos de Flota';
+    if (!Parejas.listo()) return 'esperando de Flota con qué tráiler o cabezote entró cada orden';
     const r = this.resumen;
     if (!r) return 'revisándolas…';
     return (r.alDia === r.van ? '' : r.alDia + ' de ') + Txt.plural(r.van, 'hoja', 'hojas') + ' al día · se hacen solas';
@@ -11885,7 +11943,7 @@ const Pruebas = {
   async base() {
     Flota.unidades = new Map();
     Mantenimientos.mapa = new Map(); Mantenimientos._firma = '[]'; Mantenimientos.estado = 'listo';
-    Parejas.mapa = new Map(); Parejas._firma = '[]';
+    Parejas.mapa = new Map(); Parejas._firma = '[]'; Parejas.estado = 'listo';
     db = new MemoryAdapter();
     await db.init();
     await Datos.cargar();
@@ -11994,7 +12052,7 @@ const Pruebas = {
       plantillas: Datos.crudo('plantillas'), remisiones: Datos.crudo('remisiones'), acceso: Permiso.acceso, historico: HistoricoExcel.crudo(), autores: Autores.mapa,
       empresa: Empresa.activa, disponible: Empresa.disponible, flota: Flota.unidades, conRemisiones: RemisionService.disponible,
       mantenimientos: { mapa: Mantenimientos.mapa, _firma: Mantenimientos._firma, estado: Mantenimientos.estado },
-      parejas: { mapa: Parejas.mapa, _firma: Parejas._firma },
+      parejas: { mapa: Parejas.mapa, _firma: Parejas._firma, estado: Parejas.estado },
       favoritos: Favoritos.ids, conFavoritos: Favoritos.disponible };
     /* Las pruebas no ven los nombres de la nube, y empiezan en SINUGRAVAS con las dos empresas */
     Autores.mapa = new Map();
@@ -13722,6 +13780,115 @@ Pruebas.def('Cabezote y tráiler: si falta el 046 o falla, la página sigue igua
     Pruebas.igual([P.poner(null), P.poner([1]), P.poner('x'), P.mapa.size], [false, false, false, 0], 'una respuesta rara no rompe nada');
     return 'falta, llega, falla, se quita';
   } finally { Nube.rpc = rpc; console.warn = warn; delete db.nube; Object.assign(P, real); }
+});
+Pruebas.def('Entró con: la tarjetita en la orden y la casilla en la hoja impresa', async ({ p1 }) => {
+  const cab = await Pruebas.vehiculo();
+  const tra = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'R79319', tipo: 'remolque', placa: 'R79319' }));
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id }));
+  const c = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'COMPRA' }));
+  const b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id }));
+  const x = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id }));
+  const sin = Documento.html(a);
+  /* a y c (del cabezote) entraron con b (del tráiler). x no tiene pareja */
+  Parejas.poner({ [a.id]: { con: [b.id], rol: 'camion', placa: 'SNW 865' }, [c.id]: { con: [b.id], rol: 'camion', placa: 'SNW 865' },
+    [b.id]: { con: [a.id, c.id], rol: 'remolque', placa: 'R79319' } });
+  /* La tarjetita, al lado de «Para» */
+  const ta = Parejas.tarjeta(a), tb = Parejas.tarjeta(b);
+  Pruebas.cierto(ta.includes('<span>Entró con</span><b>el tráiler R79319</b>') && ta.includes('href="#/orden/' + b.id + '">' + Modelo.codigo(b) + '</a>'),
+    'la del cabezote: el tráiler y su orden, que abre la suya');
+  Pruebas.cierto(tb.includes('<b>el cabezote SNW 865</b>') && tb.indexOf('#/orden/' + a.id) > 0 && tb.indexOf('#/orden/' + a.id) < tb.indexOf('#/orden/' + c.id),
+    'la del tráiler: el cabezote y sus dos órdenes, en orden');
+  Pruebas.igual(Parejas.tarjeta(x), '', 'la que no tiene pareja, no');
+  const el = document.createElement('div'), el2 = document.createElement('div');
+  VistaOrden.render(el, { id: a.id });
+  VistaOrden.render(el2, { id: x.id });
+  Pruebas.cierto($('.or-paras .or-para:not(.or-junto)', el) && $('.or-paras .or-junto', el) && $('.or-junto', el).textContent.includes('el tráiler R79319'), 'en la orden, al lado de «Para»');
+  Pruebas.cierto(!$('.or-paras', el2) && !$('.or-junto', el2) && $('.or-para', el2), 'sin pareja, la orden queda como antes');
+  /* La casilla en la hoja, después de la placa */
+  Pruebas.cierto(Documento.html(a).includes('<div class="dp-placa">SNW865</div><div class="dp-junto"><small>Entró con el tráiler</small><b>R79319</b></div>'), 'en la hoja del cabezote, después de la placa');
+  Pruebas.cierto(Documento.html(b).includes('<div class="dp-junto"><small>Entró con el cabezote</small><b>SNW 865</b></div>'), 'en la del tráiler, el cabezote');
+  Pruebas.cierto(!sin.includes('dp-junto') && !Documento.html(x).includes('dp-junto'), 'sin pareja la hoja sale como siempre');
+  const suelta = Documento.html(Object.assign(U.clonar(a), { equipoId: '' }));
+  Pruebas.cierto(!suelta.includes('dp-junto') && suelta.includes(' · Entró con el tráiler R79319'), 'sin equipo, en el asunto');
+  /* Varios del mismo lado, o de los dos */
+  const t2 = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id }));
+  Parejas.poner({ [a.id]: { con: [b.id, t2.id], rol: 'camion', placa: 'SNW 865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' },
+    [t2.id]: { con: [a.id], rol: 'remolque', placa: 'R80000' } });
+  const dos = Parejas.impreso(a);
+  Pruebas.igual([dos.l, dos.v.slice().sort()], ['Entró con los tráileres', ['R79319', 'R80000']], 'dos tráileres');
+  Pruebas.cierto(/<b>(R79319<br>R80000|R80000<br>R79319)<\/b>/.test(Documento.html(a)), 'uno debajo del otro');
+  Parejas.poner({ [a.id]: { con: [b.id, c.id], rol: 'camion', placa: 'SNW 865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' },
+    [c.id]: { con: [a.id], rol: 'camion', placa: 'THX 523' } });
+  const mezcla = Parejas.impreso(a);
+  Pruebas.igual([mezcla.l, mezcla.v.slice().sort()], ['Entró con', ['R79319', 'THX 523']], 'de los dos lados, sin decir cuál');
+  /* El sello sigue igual */
+  Parejas.poner({ [a.id]: { con: [b.id], rol: 'camion', placa: 'SNW 865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' } });
+  Pruebas.igual([Sello.pareja(a), Sello.pareja(b), Sello.pareja(x)], [{ l: 'TRÁILER', v: 'R79319' }, { l: 'CABEZOTE', v: 'SNW 865' }, null], 'el sello, como antes');
+  /* Con dos consecutivos y la casilla, la hoja sigue cabiendo en una carta */
+  Mantenimientos.poner({ [a.id]: 'MC-2026-0049, MP-2026-0003' });
+  const caja = document.createElement('div');
+  caja.style.cssText = 'position:absolute;left:-30000px;top:0;width:215.9mm';
+  caja.innerHTML = Documento.html(a);
+  document.body.appendChild(caja);
+  let alto;
+  try {
+    const pag = $('.doc-page', caja);
+    pag.style.minHeight = '0'; pag.style.padding = '10mm 12mm 14mm';
+    alto = pag.getBoundingClientRect().height / 3.7795;
+    Pruebas.cierto(alto <= 279.4, 'debía caber en una carta y midió ' + alto.toFixed(1) + ' mm');
+  } finally { caja.remove(); }
+  return 'tarjetita, casilla y ' + alto.toFixed(1) + ' mm';
+});
+Pruebas.def('Entró con: la hoja que ve Flota lo lleva, y no se toca mientras no se sepa con quién entró', async ({ p1 }) => {
+  const cab = await Pruebas.vehiculo();
+  const tra = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'R79319', tipo: 'remolque', placa: 'R79319' }));
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id })), b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: tra.id }));
+  const par = { [a.id]: { con: [b.id], rol: 'camion', placa: 'SNW 865' }, [b.id]: { con: [a.id], rol: 'remolque', placa: 'R79319' } };
+  const h = HojaFlota.huella(a);
+  Parejas.poner(par);
+  const h2 = HojaFlota.huella(a);
+  Pruebas.cierto(h2 !== h, 'con la pareja la hoja es otra');
+  Parejas.poner(Object.assign({ OTRA: { con: ['OTRA2'], rol: 'camion', placa: 'THX 523' }, OTRA2: { con: ['OTRA'], rol: 'remolque', placa: 'R1' } }, par));
+  Pruebas.igual(HojaFlota.huella(a), h2, 'la pareja de otras órdenes no la cambia');
+  Parejas.poner({});
+  Pruebas.igual(HojaFlota.huella(a), h, 'si en Flota se quita el enlace vuelve a ser la de antes');
+  /* Cuándo avisa: con la primera respuesta, aunque no traiga nada, o si falta el 046 */
+  const P = Parejas, rpc = Nube.rpc, warn = console.warn, real = { estado: P.estado, mapa: P.mapa, _firma: P._firma, _cuando: P._cuando, _fallo: P._fallo, _aviso: P._aviso };
+  let avisos = 0, responde;
+  const quitar = Bus.on('parejas:cambio', () => { avisos++; });
+  Nube.rpc = async () => { if (responde instanceof Error) throw responde; return responde; };
+  console.warn = () => {};
+  Object.defineProperty(db, 'nube', { value: true, configurable: true });
+  try {
+    Object.assign(P, { estado: '', mapa: new Map(), _firma: '[]', _cuando: 0, _fallo: false });
+    responde = {};
+    Pruebas.igual([await P.traer(true), P.estado, avisos], [false, 'listo', 1], 'la primera respuesta avisa, aunque no traiga nada');
+    Pruebas.igual([await P.traer(true), avisos], [false, 1], 'lo mismo otra vez, no');
+    P.estado = '';
+    responde = Object.assign(new Error('prueba'), { sql: 'PGRST202', status: 404 });
+    Pruebas.igual([await P.traer(true), P.estado, avisos], [false, 'falta', 2], 'sin el 046 también avisa: las hojas se hacen sin la casilla');
+    P.estado = '';
+    responde = Object.assign(new Error('prueba'), { sql: '', status: 500 });
+    Pruebas.igual([await P.traer(true), P.estado, avisos], [false, '', 2], 'una falla todavía no dice nada');
+  } finally { Nube.rpc = rpc; console.warn = warn; delete db.nube; quitar(); Object.assign(P, real); }
+  /* Mientras no se sabe no se sube nada; si falta el 046 se hace sin la casilla, y al llegar la pareja se rehace una vez */
+  return Pruebas.conHojas(async n => {
+    n.filas = [{ orden_id: a.id, para_flota: true, actualizado: '2026-12-18T15:00:00.000000+00:00', hojas: [] }];
+    Parejas.estado = '';
+    HojaFlota._pedidas.add(a.id);
+    await HojaFlota._trabajar();
+    Pruebas.igual([n.subidas.length, HojaFlota._pedidas.size], [0, 1], 'mientras no se sabe no se sube nada, y lo pedido espera');
+    Parejas.estado = 'falta';
+    await HojaFlota._trabajar();
+    Pruebas.igual(n.subidas, ['orden/' + a.id + '/hoja-' + h + '.webp'], 'si en la nube no está el 046, se hace sin la casilla');
+    n.subidas = [];
+    n.filas = [{ orden_id: a.id, para_flota: true, actualizado: '2026-12-18T15:00:00.000000+00:00', hojas: [{ nombre: 'orden/' + a.id + '/hoja-' + h + '.webp', subida: '2026-12-18T15:00:05.000000+00:00' }] }];
+    Parejas.poner(par);
+    HojaFlota._pedidas.add(a.id);
+    await HojaFlota._trabajar();
+    Pruebas.igual(n.subidas, ['orden/' + a.id + '/hoja-' + h2 + '.webp'], 'al llegar la pareja se rehace una vez');
+    return 'espera, y se rehace una sola vez';
+  });
 });
 Pruebas.def('Cabezote y tráiler: al buscar o filtrar por el equipo, trae las del otro lado, unidas y sin sumar', async ({ p1, p2 }) => {
   const cab = await Pruebas.vehiculo();
