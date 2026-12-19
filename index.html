@@ -1042,6 +1042,9 @@ table.rf-tbl tr.rf-vacio td{padding:6px}
 .cf-fir:last-child{border-bottom:none}
 .cf-fir-b{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 12px;align-items:end;margin-top:8px}
 .cf-fir-b .field{margin:0;min-width:0}
+/* El contrato principal de cada Editor (Juan, 19/12/2026), debajo de su firma */
+.cf-con{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin-top:10px;font-size:12.5px}
+.cf-con-t{font-size:11.5px;font-weight:650;color:var(--text-2)}
 .cf-u b{display:block;font-size:12.5px}
 .cf-u small{display:block;font-size:11px;color:var(--text-3)}
 @media(max-width:760px){
@@ -2056,7 +2059,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.32.0',
+  version: '2.33.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -2145,20 +2148,33 @@ const Permiso = {
       return String(p.sub || '');
     } catch (e) { return ''; }
   },
+  /** Los contratos (las empresas) donde esta cuenta maneja todas las órdenes y
+      remisiones, las haya hecho quien las haya hecho (Juan, 19/12/2026): ahí
+      las cambia, les pone valores y facturas, las anula y las elimina. Los
+      escoge el administrador en Configuración y sólo valen para quien tiene
+      'editar'. Lo mismo exige la base (SQL 220) */
+  contratos() {
+    const yo = this.yo(), m = (Datos.cfg && Datos.cfg.encargos) || {};
+    return yo && this.puede('editar') && Array.isArray(m[yo]) ? m[yo] : [];
+  },
   /** ¿Puede cambiar esta orden? El administrador ('eliminar'), todas. El
-      Editor, sólo las que él mismo hizo. Lo mismo exige la base (SQL 205). */
-  puedeOrden(o) { return this.puede('eliminar') || (this.puede('editar') && !!o && !!o.creadoPor && o.creadoPor === this.yo()); },
+      Editor, las que él mismo hizo y las de su contrato principal. Lo mismo
+      exige la base (SQL 205 y 220). */
+  puedeOrden(o) {
+    return this.puede('eliminar') || (this.puede('editar') && !!o &&
+      ((!!o.creadoPor && o.creadoPor === this.yo()) || this.contratos().includes(Empresa.de(o))));
+  },
+  /** Para los avisos: quién cambia una orden o una remisión que hizo otra persona */
+  quienCambia(x) { return 'sólo la pueden cambiar esa persona, el administrador o quien tenga ' + Empresa.nombre(Empresa.de(x)) + ' como contrato principal'; },
   exigirOrden(o, accion) {
     this.exigir(accion);
-    if (!this.puedeOrden(o)) throw new ErrorDominio('Esta orden la hizo ' + (Modelo.autor(o) || 'otra persona') +
-      ': sólo esa persona o el administrador la pueden cambiar.', 'SIN_PERMISO');
+    if (!this.puedeOrden(o)) throw new ErrorDominio('Esta orden la hizo ' + (Modelo.autor(o) || 'otra persona') + ': ' + this.quienCambia(o) + '.', 'SIN_PERMISO');
   },
-  /** Las remisiones, igual que las órdenes (SQL 213) */
+  /** Las remisiones, igual que las órdenes (SQL 213 y 220) */
   puedeRemision(r) { return this.puedeOrden(r); },
   exigirRemision(r, accion) {
     this.exigir(accion);
-    if (!this.puedeRemision(r)) throw new ErrorDominio('Esta remisión la hizo ' + (Modelo.autor(r) || 'otra persona') +
-      ': sólo esa persona o el administrador la pueden cambiar.', 'SIN_PERMISO');
+    if (!this.puedeRemision(r)) throw new ErrorDominio('Esta remisión la hizo ' + (Modelo.autor(r) || 'otra persona') + ': ' + this.quienCambia(r) + '.', 'SIN_PERMISO');
   },
   rolTexto() {
     const a = this.acceso;
@@ -4197,6 +4213,10 @@ const Config = {
       solicitantes: [],
       /* La firma de cada cuenta, por su id del panel (ver Firmas) */
       firmas: {},
+      /* El contrato principal de cada Editor, por el id de su cuenta: ['JDPR'],
+         ['SINUGRAVAS'] o los dos (ver Permiso.contratos). Va en «extra», como
+         las firmas, y la base lee lo mismo (SQL 220) */
+      encargos: {},
       autoriza: { nombre: '', cargo: '', firma: '' },
       ultimoRespaldo: null,
       semillas: 0
@@ -4210,6 +4230,7 @@ const Config = {
     ['empresa', 'consecutivo', 'documento', 'autoriza'].forEach(k => { out[k] = Object.assign({}, d[k], c[k] || {}); });
     if (!Array.isArray(out.solicitantes)) out.solicitantes = d.solicitantes;
     if (!out.firmas || typeof out.firmas !== 'object' || Array.isArray(out.firmas)) out.firmas = {};
+    if (!out.encargos || typeof out.encargos !== 'object' || Array.isArray(out.encargos)) out.encargos = {};
     return out;
   },
   /* Lo de cada empresa que no es SINUGRAVAS, en su propia fila (id = la empresa):
@@ -8162,7 +8183,7 @@ const VistaOrden = {
     /* Un Editor mirando la orden de otra persona: sabe por qué no la puede cambiar */
     if (Permiso.puede('editar') && !Permiso.puedeOrden(o)) {
       h += '<div class="alert a-info mb16">' + Icon('lock') + '<div>Esta orden la hizo <b>' + esc(Modelo.autor(o) || 'otra persona') +
-        '</b>: sólo esa persona o el administrador la pueden cambiar. Puede duplicarla para hacer una suya.</div></div>';
+        '</b>: ' + esc(Permiso.quienCambia(o)) + '. Puede duplicarla para hacer una suya.</div></div>';
     }
     if (o.estado === 'ANULADA') {
       h += '<div class="alert a-err mb16">' + Icon('ban') + '<div><b>Orden anulada</b>' + (o.anulacion && o.anulacion.en ? ' el ' + esc(Fecha.stamp(o.anulacion.en)) : '') +
@@ -8418,7 +8439,7 @@ const VistaOrdenForm = {
       if (!b) { el.innerHTML = Comp.vacio('doc', 'Esa orden no existe', 'Puede que se haya eliminado.', '<a class="btn" href="#/ordenes">Ver las órdenes</a>'); return; }
       if (!Permiso.puedeOrden(b)) {
         el.innerHTML = Comp.vacio('lock', 'Esta orden no la puede cambiar', 'La orden ' + esc(b.numero) + ' la hizo ' + esc(Modelo.autor(b) || 'otra persona') +
-          ': sólo esa persona o el administrador la pueden cambiar.', '<a class="btn" href="#/orden/' + attr(b.id) + '">Ver la orden</a>');
+          ': ' + esc(Permiso.quienCambia(b)) + '.', '<a class="btn" href="#/orden/' + attr(b.id) + '">Ver la orden</a>');
         return;
       }
       if (b.estado === 'ANULADA') { el.innerHTML = Comp.vacio('ban', 'La orden ' + b.numero + ' está anulada', 'Reactívela para poder editarla.', '<a class="btn" href="#/orden/' + attr(b.id) + '">Ver la orden</a>'); return; }
@@ -9447,7 +9468,7 @@ const VistaRemision = {
       (mia && r.estado !== 'ANULADA' ? '<a class="btn" href="#/remision-editar/' + attr(r.id) + '">' + Icon('edit', '', 14) + 'Editar</a>' : '') +
       (AccionesRemision.opciones(r).length ? '<button class="btn btn-icon" id="rvMas" aria-label="Más acciones" data-tip="Más acciones">' + Icon('more', '', 15) + '</button>' : '') + '</div></div>';
     if (Permiso.puede('editar') && !mia) {
-      h += '<div class="alert a-info mb16">' + Icon('lock') + '<div>Esta remisión la hizo <b>' + esc(autor || 'otra persona') + '</b>: sólo esa persona o el administrador la pueden cambiar.</div></div>';
+      h += '<div class="alert a-info mb16">' + Icon('lock') + '<div>Esta remisión la hizo <b>' + esc(autor || 'otra persona') + '</b>: ' + esc(Permiso.quienCambia(r)) + '.</div></div>';
     }
     if (r.estado === 'ANULADA') {
       h += '<div class="alert a-err mb16">' + Icon('ban') + '<div><b>Remisión anulada</b>' + (r.anulacion && r.anulacion.en ? ' el ' + esc(Fecha.stamp(r.anulacion.en)) : '') +
@@ -9582,7 +9603,7 @@ const VistaRemisionForm = {
       if (!b) { el.innerHTML = Comp.vacio('box', 'Esa remisión no existe', 'Puede que se haya eliminado.', '<a class="btn" href="#/remisiones">Ver las remisiones</a>'); return; }
       if (!Permiso.puedeRemision(b)) {
         el.innerHTML = Comp.vacio('lock', 'Esta remisión no la puede cambiar', 'La remisión ' + esc(RemisionService.codigo(b)) + ' la hizo ' + esc(Modelo.autor(b) || 'otra persona') +
-          ': sólo esa persona o el administrador la pueden cambiar.', '<a class="btn" href="#/remision/' + attr(b.id) + '">Ver la remisión</a>');
+          ': ' + esc(Permiso.quienCambia(b)) + '.', '<a class="btn" href="#/remision/' + attr(b.id) + '">Ver la remisión</a>');
         return;
       }
       if (b.estado === 'ANULADA') { el.innerHTML = Comp.vacio('ban', 'La remisión ' + esc(RemisionService.codigo(b)) + ' está anulada', 'Reactívela para poder editarla.', '<a class="btn" href="#/remision/' + attr(b.id) + '">Ver la remisión</a>'); return; }
@@ -10772,7 +10793,7 @@ const VistaConfiguracion = {
       (extra && extra.ph ? ' placeholder="' + attr(extra.ph) + '"' : '') + '>') + (extra && extra.hint ? '<div class="hint">' + extra.hint + '</div>' : '') + '</div>';
     const maxUsado = Consecutivo.maximo();
     el.innerHTML = '<div class="page-head"><div><h1>Configuración · ' + esc(Empresa.nombre()) + '</h1><div class="ph-sub">' +
-      (Empresa.lista().length > 1 ? 'El membrete, el logo, el consecutivo, los textos y la segunda firma son de esta empresa. Las firmas de los usuarios y el IVA son de las dos' : 'Estos datos alimentan el formato impreso y toda la plataforma') + '</div></div>' +
+      (Empresa.lista().length > 1 ? 'El membrete, el logo, el consecutivo, los textos y la segunda firma son de esta empresa. Las firmas de los usuarios, su contrato principal y el IVA son de las dos' : 'Estos datos alimentan el formato impreso y toda la plataforma') + '</div></div>' +
       '<div class="ph-actions"><button class="btn" id="cfPrev">' + Icon('eye', '', 14) + 'Ver el formato</button>' + si('configurar', '<button class="btn btn-primary" id="cfGuardar">' + Icon('save', '', 14) + 'Guardar configuración</button>') + '</div></div>' +
       (Permiso.puede('configurar') ? '' : '<div class="alert a-info mb12">' + Icon('lock') + '<div><b>Solo consulta.</b> Puede ver la configuración, pero no cambiarla.</div></div>') +
       '<div id="cfErr"></div><div class="grid g-form"><div class="col">' +
@@ -10790,10 +10811,12 @@ const VistaConfiguracion = {
         ', nunca uno menor que el de aquí: súbalo sólo si necesita saltar a otro número. Si se borra la última orden, su número vuelve a quedar libre.' +
         '<div class="alert a-info mt12" style="padding:8px 11px">' + Icon('cloud', '', 14) + '<div>Varias personas pueden hacer órdenes al mismo tiempo: ' +
         'la base de datos nunca deja repetir un número. Si dos se guardan a la vez, la segunda toma el siguiente.</div></div></div></div></div>' +
-      '<div class="card"><div class="card-h"><h3>Firmas de los usuarios</h3><span class="ch-sub">cada quien firma lo que hace' + (Empresa.lista().length > 1 ? ' · en las dos empresas' : '') + '</span></div>' +
+      '<div class="card"><div class="card-h"><h3>Usuarios: firma y contrato principal</h3><span class="ch-sub">cada quien firma lo que hace' + (Empresa.lista().length > 1 ? ' · en las dos empresas' : '') + '</span></div>' +
         '<div id="cfFirmas"><div class="card-b fs12 txt-3 flex aic g8"><span class="spin"></span>Trayendo los usuarios del Panel de control…</div></div>' +
         '<div class="card-f">Cada orden y cada remisión salen con la firma de la cuenta que las hace. Los usuarios se crean y reciben su acceso en el Panel de control. ' +
-        'La firma se imprime sobre la línea: use una imagen con fondo blanco o transparente (una foto recortada sirve).</div><input type="file" id="cfFirmaFile" accept="image/*" hidden></div>' +
+        'La firma se imprime sobre la línea: use una imagen con fondo blanco o transparente (una foto recortada sirve).<br>' +
+        'El <b>contrato principal</b> es para los Editores: en ese contrato cambian, ponen valores, cargan facturas, anulan y eliminan cualquier orden o remisión, la haya hecho quien la haya hecho. ' +
+        'En los demás crean, y sólo cambian las que ellos mismos hicieron.</div><input type="file" id="cfFirmaFile" accept="image/*" hidden></div>' +
       '<div class="card"><div class="card-h"><h3>Formato de la orden</h3><span class="ch-sub">los textos del Excel, ya corregidos</span></div><div class="card-b">' +
         campo('cfSalC', 'Saludo · orden de compra', d.saludoCompra) + campo('cfSalS', 'Saludo · orden de servicio', d.saludoServicio) + campo('cfSalQ', 'Saludo · solicitud de cotización', d.saludoCotizacion) +
         campo('cfIntro', 'Frase de la solicitud', d.intro, { area: 1 }) +
@@ -10935,15 +10958,43 @@ const VistaConfiguracion = {
           '<div class="field"><label>Firma</label><div class="flex aic g6"><div class="firma-th">' + (f.firma ? '<img src="' + attr(f.firma) + '" alt="Firma">' : 'Sin firma') + '</div>' +
             '<button class="btn btn-sm btn-icon" data-firma="' + attr(u.id) + '" data-tip="Cargar la firma" aria-label="Cargar la firma">' + Icon('pen', '', 12) + '</button>' +
             (f.firma ? '<button class="btn btn-sm btn-icon btn-danger-ghost" data-sinfirma="' + attr(u.id) + '" data-tip="Quitar la firma" aria-label="Quitar la firma">' + Icon('x', '', 12) + '</button>' : '') +
-          '</div></div></div></div>';
+          '</div></div></div>' + this.contratoHtml(u) + '</div>';
     }).join('');
+  },
+  /** El contrato principal de cada Editor (Juan, 19/12/2026): en ese contrato
+      cambia, pone valores, carga facturas, anula y elimina todas las órdenes y
+      remisiones. El administrador ya las maneja todas y el Visualizador sólo
+      mira. Se guarda con «Guardar configuración» (ver Permiso.contratos) */
+  contratoHtml(u) {
+    if (u.fuera) return '';
+    const cab = '<div class="cf-con"><span class="cf-con-t">Contrato principal</span>';
+    if (u.rol === 'admin' || u.rol === 'admin_general') return cab + '<span class="txt-3">Todos: es administrador</span></div>';
+    if (u.rol !== 'editor') return cab + '<span class="txt-3">Ninguno: sólo mira. Para darle uno, póngalo primero como Editor en el Panel de control</span></div>';
+    const mios = (this.c.encargos || {})[u.id] || [], puede = Permiso.puede('configurar');
+    return cab + Empresa.lista().map(e => '<label class="inline-lbl"><input type="checkbox" data-enc="' + attr(e) + '"' + (mios.includes(e) ? ' checked' : '') +
+      (puede ? '' : ' disabled') + '>' + esc(Empresa.nombre(e)) + '</label>').join('') + '</div>';
+  },
+  /** Para la actividad: quién tiene qué contrato principal */
+  textoContratos(m) {
+    const l = Object.keys(m || {}).filter(id => (m[id] || []).length).map(id => {
+      const u = (this._usuarios || []).find(x => x.id === id);
+      return ((u && (u.nombre || u.correo)) || Autores.de(id) || 'una cuenta') + ' (' + m[id].map(e => Empresa.info(e).corto).join(' y ') + ')';
+    });
+    return l.length ? l.join(', ') : 'ninguno';
   },
   leerFirmas() {
     const c = this.c;
     if (!c.firmas) c.firmas = {};
+    if (!c.encargos) c.encargos = {};
     $$('#cfFirmasT [data-u]', this.el).forEach(fila => {
       c.firmas[fila.dataset.u] = Object.assign({}, c.firmas[fila.dataset.u], { nombre: Txt.mayus($('[data-f="nombre"]', fila).value.trim()),
         cargo: Txt.mayus($('[data-f="cargo"]', fila).value.trim()), telefono: $('[data-f="telefono"]', fila).value.trim() });
+      /* El contrato principal: sólo la ficha de un Editor tiene dónde marcarlo */
+      const cajas = $$('[data-enc]', fila);
+      if (cajas.length) {
+        const v = cajas.filter(x => x.checked).map(x => x.dataset.enc);
+        if (v.length) c.encargos[fila.dataset.u] = v; else delete c.encargos[fila.dataset.u];
+      }
     });
   },
   leer() {
@@ -10979,7 +11030,10 @@ const VistaConfiguracion = {
       /* Lo común en su fila; lo de otra empresa, en la suya */
       const ops = [{ col: 'configuracion', tipo: 'put', doc: c }];
       if (this.ce !== c) ops.push({ col: 'configuracion', tipo: 'put', doc: Object.assign(this.ce, { id: this.emp }) });
-      await Datos.lote(ops.concat([Datos.evento('editar', 'configuración', this.ce === c ? 'general' : this.emp, Empresa.nombre(this.emp) + ' · consecutivo ' + this.ce.consecutivo.siguiente)]));
+      /* Si cambió quién tiene qué contrato principal, queda dicho en la actividad */
+      const norma = m => JSON.stringify(Object.keys(m || {}).filter(k => (m[k] || []).length).sort().map(k => [k, m[k].slice().sort()]));
+      const contratos = norma(Datos.cfg.encargos) !== norma(c.encargos) ? ' · contratos principales: ' + this.textoContratos(c.encargos) : '';
+      await Datos.lote(ops.concat([Datos.evento('editar', 'configuración', this.ce === c ? 'general' : this.emp, Empresa.nombre(this.emp) + ' · consecutivo ' + this.ce.consecutivo.siguiente + contratos)]));
       Router.sucio = false;
       Toast.ok('Configuración de <b>' + esc(Empresa.nombre(this.emp)) + '</b> guardada.');
       Shell.pintarEmpresa();
@@ -12664,7 +12718,7 @@ Pruebas.def('Cada Editor cambia y elimina sólo sus órdenes; el administrador, 
     await Pruebas.falla(() => OrdenService.cambiarEstado(delAdmin, 'ANULADA', { motivo: 'x' }), ErrorDominio, 'Ana no anula la del administrador');
     await Pruebas.falla(() => OrdenService.eliminar(delAdmin), ErrorDominio, 'Ana no elimina la del administrador');
     const e = await Pruebas.falla(() => OrdenService.adjuntar(delAdmin, { id: 'X', nombre: 'x.pdf', tipo: 'application/pdf', tamano: 1, datos: '' }), ErrorDominio);
-    Pruebas.cierto(/sólo esa persona o el administrador/.test(e.message), 'debía decir quién la puede cambiar: ' + e.message);
+    Pruebas.cierto(/sólo la pueden cambiar esa persona, el administrador o quien tenga .+ como contrato principal/.test(e.message), 'debía decir quién la puede cambiar: ' + e.message);
     const cambiada = await OrdenService.guardar(Object.assign(U.clonar(deAna), { concepto: 'Corregida por Ana' }));
     Pruebas.igual([cambiada.concepto, cambiada.creadoPor], ['Corregida por Ana', 'U-ANA'], 'Ana cambia la suya y sigue siendo de ella');
     Permiso.acceso = editor('U-LUIS');
@@ -12680,6 +12734,111 @@ Pruebas.def('Cada Editor cambia y elimina sólo sus órdenes; el administrador, 
     Pruebas.igual(Datos.orden(deLuis.id), null, 'el administrador elimina la de Luis');
   } finally { Permiso.acceso = antes; }
   return 'Ana · Luis · administrador';
+});
+Pruebas.def('Contrato principal: en su contrato el Editor maneja todas las órdenes y remisiones, y en los demás sólo las suyas', async ({ p1 }) => {
+  const antes = Permiso.acceso;
+  const editor = id => ({ id, rol: 'editor', acciones: ['ver', 'editar', 'pagar'], activo: true });
+  const admin = { id: 'U-ADMIN', rol: 'admin', acciones: ['ver', 'editar', 'eliminar', 'configurar', 'pagar'], activo: true };
+  const div = document.createElement('div');
+  try {
+    /* El administrador hace una orden y una remisión en cada empresa */
+    Permiso.acceso = admin;
+    const sg = await OrdenService.guardar(Pruebas.orden(p1));
+    const rs = await RemisionService.guardar(Pruebas.remision([sg]));
+    Empresa.poner('JDPR');
+    const finca = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'FINCA LA ESPERANZA' }));
+    const jd = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: finca.id }));
+    const jd2 = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: finca.id }));
+    const rj = await RemisionService.guardar(Pruebas.remision([jd]));
+    Empresa.poner('SINUGRAVAS');
+    Pruebas.igual([Empresa.de(jd), Empresa.de(rj), Empresa.de(sg)], ['JDPR', 'JDPR', 'SINUGRAVAS']);
+    /* Le escoge JDPR a Ana. A Luis también, pero es Visualizador: no le sirve */
+    await Datos.guardarCfg({ encargos: { 'U-ANA': ['JDPR'], 'U-LUIS': ['JDPR'] } });
+    Permiso.acceso = editor('U-ANA');
+    Pruebas.igual([Permiso.contratos(), Permiso.puedeOrden(jd), Permiso.puedeRemision(rj), Permiso.puedeOrden(sg), Permiso.puedeRemision(rs)],
+      [['JDPR'], true, true, false, false], 'Ana maneja lo de JDPR y no lo de SINUGRAVAS');
+    /* En JDPR: le pone la factura y la paga, adjunta, la corrige, la anula, la elimina */
+    const fac = await OrdenService.guardarFactura(Datos.orden(jd.id), { numero: 'FE-77', fecha: Fecha.hoy(), soloValor: true, valor: '150.000' }, []);
+    Pruebas.igual([fac.estado, fac.factura.numero, fac.creadoPor], ['CONTABILIDAD', 'FE-77', 'U-ADMIN'], 'pone la factura, y la orden sigue siendo del administrador');
+    Pruebas.igual((await OrdenService.marcarPagada(Datos.orden(jd.id), { fecha: Fecha.hoy() })).estado, 'PAGADA', 'y la marca como pagada');
+    await OrdenService.adjuntar(Datos.orden(jd.id), { id: 'FAC-77', nombre: 'factura.pdf', tipo: 'application/pdf', tamano: 1, datos: '' });
+    Pruebas.cierto((Datos.orden(jd.id).adjuntos || []).some(a => a.id === 'FAC-77'), 'adjunta el archivo de la factura');
+    const corr = await OrdenService.guardar(Object.assign(U.clonar(Datos.orden(jd2.id)), { concepto: 'Corregida por Ana' }));
+    Pruebas.igual([corr.concepto, corr.creadoPor, corr.empresa], ['Corregida por Ana', 'U-ADMIN', 'JDPR'], 'corrige otra, que sigue siendo del administrador y de JDPR');
+    Pruebas.igual((await OrdenService.cambiarEstado(Datos.orden(jd2.id), 'ANULADA', { motivo: 'Repetida' })).estado, 'ANULADA', 'la anula');
+    await OrdenService.eliminar(Datos.orden(jd2.id));
+    Pruebas.igual(Datos.orden(jd2.id), null, 'y la elimina');
+    const rem = await RemisionService.guardar(Object.assign(U.clonar(Datos.remision(rj.id)), { nota: 'Corregida por Ana' }));
+    Pruebas.igual([rem.nota, rem.creadoPor], ['Corregida por Ana', 'U-ADMIN'], 'corrige la remisión de JDPR del administrador');
+    /* En SINUGRAVAS no: crea, y sólo cambia lo suyo */
+    const e = await Pruebas.falla(() => OrdenService.guardar(Object.assign(U.clonar(sg), { concepto: 'La cambió Ana' })), ErrorDominio, 'Ana no cambia la de SINUGRAVAS');
+    Pruebas.cierto(e.message.includes('como contrato principal') && e.message.includes(Empresa.nombre('SINUGRAVAS')), 'el aviso dice quién la puede cambiar: ' + e.message);
+    await Pruebas.falla(() => OrdenService.guardarFactura(sg, { numero: 'FE-1', fecha: Fecha.hoy(), soloValor: true, valor: '1000' }, []), ErrorDominio, 'ni le pone la factura');
+    await Pruebas.falla(() => OrdenService.eliminar(sg), ErrorDominio, 'ni la elimina');
+    await Pruebas.falla(() => RemisionService.guardar(Object.assign(U.clonar(rs), { nota: 'x' })), ErrorDominio, 'ni cambia su remisión');
+    const suya = await OrdenService.guardar(Pruebas.orden(p1));
+    Pruebas.igual([suya.empresa, suya.creadoPor, Permiso.puedeOrden(suya)], ['SINUGRAVAS', 'U-ANA', true], 'en SINUGRAVAS crea la suya y la puede cambiar');
+    /* Lo que ve en la orden de SINUGRAVAS: sin «Editar» y con el aviso */
+    document.body.appendChild(div);
+    VistaOrden.render(div, { id: sg.id });
+    const aviso = $('.alert.a-info', div);
+    Pruebas.cierto(!$('a[href="#/orden-editar/' + sg.id + '"]', div) && aviso && aviso.textContent.includes('como contrato principal'), 'en la de SINUGRAVAS no hay «Editar» y el aviso lo explica');
+    Empresa.poner('JDPR');
+    VistaOrden.render(div, { id: jd.id });
+    Pruebas.cierto($('a[href="#/orden-editar/' + jd.id + '"]', div) && !$$('.alert.a-info', div).some(x => x.textContent.includes('como contrato principal')),
+      'en la de JDPR del administrador sí tiene «Editar», sin ese aviso');
+    Empresa.poner('SINUGRAVAS');
+    /* Luis (Visualizador) y Pedro (Editor sin contrato) */
+    Permiso.acceso = { id: 'U-LUIS', rol: 'consulta', acciones: ['ver'], activo: true };
+    Pruebas.igual([Permiso.contratos(), Permiso.puedeOrden(Datos.orden(jd.id))], [[], false], 'Luis sólo mira aunque esté anotado');
+    Permiso.acceso = editor('U-PEDRO');
+    Pruebas.igual([Permiso.contratos(), Permiso.puedeOrden(Datos.orden(jd.id)), Permiso.puedeRemision(Datos.remision(rj.id))], [[], false, false], 'Pedro, sin contrato, sólo lo suyo');
+    /* Si se le quita el contrato, Ana vuelve a lo de siempre */
+    await Datos.guardarCfg({ encargos: {} });
+    Permiso.acceso = editor('U-ANA');
+    Pruebas.igual([Permiso.contratos(), Permiso.puedeOrden(Datos.orden(jd.id)), Permiso.puedeOrden(suya)], [[], false, true], 'sin contrato, sólo lo suyo');
+  } finally { Permiso.acceso = antes; Empresa.poner('SINUGRAVAS'); div.remove(); }
+  return 'Ana con JDPR · Luis · Pedro';
+});
+Pruebas.def('Contrato principal: el administrador lo marca en Configuración, sólo en la ficha de los Editores', async () => {
+  const antes = Permiso.acceso, traer = Usuarios.traer, resolver = Router.resolver;
+  Permiso.acceso = { id: 'U-ADMIN', nombre: 'JUAN ADMIN', rol: 'admin', acciones: ['ver', 'editar', 'eliminar', 'configurar', 'pagar'], activo: true };
+  Usuarios.traer = async () => (Usuarios.lista = [
+    { id: 'U-ADMIN', nombre: 'JUAN ADMIN', correo: 'admin@x.co', cargo: 'GERENTE', rol: 'admin_general' },
+    { id: 'U-ANA', nombre: 'ANA PÉREZ', correo: 'ana@x.co', cargo: 'RECURSOS HUMANOS', rol: 'editor' },
+    { id: 'U-LUIS', nombre: 'LUIS GÓMEZ', correo: 'luis@x.co', cargo: '', rol: 'consulta' }]);
+  Router.resolver = () => {};
+  const div = document.createElement('div');
+  document.body.appendChild(div);
+  try {
+    VistaConfiguracion.render(div);
+    await VistaConfiguracion.pintarFirmas();
+    const ficha = id => $('#cfFirmasT [data-u="' + id + '"]', div);
+    Pruebas.igual([$$('[data-enc]', ficha('U-ANA')).map(x => x.dataset.enc), $$('[data-enc]', ficha('U-ADMIN')).length, $$('[data-enc]', ficha('U-LUIS')).length],
+      [Empresa.lista(), 0, 0], 'sólo la Editora tiene dónde marcarlo, con una casilla por empresa');
+    Pruebas.cierto(ficha('U-ADMIN').textContent.includes('Todos: es administrador') && ficha('U-LUIS').textContent.includes('sólo mira'), 'a los demás se les dice por qué no');
+    $('[data-enc="JDPR"]', ficha('U-ANA')).checked = true;
+    /* Cargar una firma vuelve a pintar las fichas: lo marcado no se pierde */
+    VistaConfiguracion.leerFirmas(); VistaConfiguracion.pintarTablaFirmas();
+    Pruebas.cierto($('[data-enc="JDPR"]', ficha('U-ANA')).checked, 'lo marcado sigue al volver a pintar');
+    await VistaConfiguracion.guardar();
+    Pruebas.igual(Datos.cfg.encargos, { 'U-ANA': ['JDPR'] }, 'queda en la configuración común');
+    const ev = (await db.getAll('auditoria')).filter(a => a.entidad === 'configuración').pop();
+    Pruebas.cierto(ev && ev.detalle.includes('contratos principales: ANA PÉREZ (JDPR)'), 'y en la actividad: ' + (ev && ev.detalle));
+    /* Quitárselo */
+    VistaConfiguracion.render(div);
+    await VistaConfiguracion.pintarFirmas();
+    Pruebas.cierto($('[data-enc="JDPR"]', ficha('U-ANA')).checked, 'al volver a entrar sale marcado');
+    $('[data-enc="JDPR"]', ficha('U-ANA')).checked = false;
+    await VistaConfiguracion.guardar();
+    Pruebas.igual(Datos.cfg.encargos, {}, 'y se quita');
+    /* Quien no configura lo ve, pero no lo puede marcar */
+    Permiso.acceso = { id: 'U-ANA', nombre: 'ANA PÉREZ', rol: 'editor', acciones: ['ver', 'editar', 'pagar'], activo: true };
+    VistaConfiguracion.render(div);
+    await VistaConfiguracion.pintarFirmas();
+    Pruebas.cierto($$('[data-enc]', div).every(x => x.disabled), 'sin «configurar», las casillas no se pueden marcar');
+  } finally { Permiso.acceso = antes; Usuarios.traer = traer; Usuarios.lista = null; Router.resolver = resolver; Router.sucio = false; Combo.limpiar(); div.remove(); }
+  return 'ANA PÉREZ (JDPR)';
 });
 Pruebas.def('IVA ya incluido en los precios: no se suma otra vez', async () => {
   const sin = Modelo.totales({ ivaPct: 19, retencionPct: 0, items: [{ descripcion: 'A', cantidad: 3, valorUnitario: 10000 }] });
