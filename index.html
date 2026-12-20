@@ -2059,7 +2059,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.33.0',
+  version: '2.34.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -3568,6 +3568,7 @@ class NubeAdapter extends StorageAdapter {
     if (e.sql === '23505' && /ordenes_secuencia_unica/.test(m)) return new ErrorDominio('Ese número de orden ya lo tomó otra orden.', 'NUMERO_TOMADO');
     if (e.sql === '23505' && /remisiones_secuencia_unica/.test(m)) return new ErrorDominio('Ese número de remisión ya lo tomó otra remisión.', 'NUMERO_TOMADO');
     if (e.sql === '23505' && /equipos_placa_unica/.test(m)) return new ErrorDominio('Esa placa ya es de otro equipo.', 'DUPLICADO');
+    if (e.sql === '23505' && /equipos_flota_unica/.test(m)) return new ErrorDominio('Esa unidad de Flota ya está enlazada con otro equipo de esta empresa.', 'DUPLICADO');
     if (e.sql === '23505') return new ErrorDominio('Eso ya existe en la base: ' + m, 'DUPLICADO');
     if (/^No tiene permiso/.test(m)) return new ErrorDominio(tabla(m) + ' Pídaselo al administrador.', 'SIN_PERMISO');
     if (e.sql === '42501' || /row-level security/.test(m)) return new ErrorDominio('No tiene permiso para guardar eso. Pídaselo al administrador.', 'SIN_PERMISO');
@@ -3794,10 +3795,12 @@ const ESTADOS_REM = Object.freeze({
 const FORMAS_PAGO = Object.freeze({ CONTADO: 'Contado', CREDITO: 'Crédito' });
 const MEDIOS_PAGO = Object.freeze({ EFECTIVO: 'Efectivo', CHEQUE: 'Cheque', TRANSFERENCIA: 'Transferencia' });
 /* Los vehículos y máquinas de la empresa, más motores y sedes, que en el
-   Excel aparecen como destino de muchas compras. */
+   Excel aparecen como destino de muchas compras. «Equipo» (2.34.0, SQL 221,
+   Juan 20/12/2026): guadañas, plantas eléctricas, motobombas…, como en Flota
+   desde su 057, con su código interno en vez de placa. */
 const TIPOS_EQUIPO = Object.freeze({
   carga: 'Vehículo de carga', maquinaria: 'Maquinaria', remolque: 'Remolque', canoa: 'Canoa',
-  liviano: 'Camioneta', motor: 'Motor', sede: 'Sede o destino', otro: 'Otro'
+  liviano: 'Camioneta', motor: 'Motor', equipo: 'Equipo', sede: 'Sede o destino', otro: 'Otro'
 });
 /* Las listas para escoger, que el administrador cambia en Catálogos (Juan,
    03/11/2026, con la misma idea de Gestión Humana). Cada una arranca con lo de
@@ -4166,6 +4169,9 @@ const Validar = {
     const pn = EquipoService.placaNorm(q.placa);
     const dupP = pn && otros.find(x => x.id !== q.id && EquipoService.placaNorm(x.placa) === pn);
     if (dupP) e.placa = 'Esa placa ya es de ' + dupP.nombre + '.';
+    /* Una unidad de Flota, con un solo equipo por empresa (SQL 221) */
+    const dupF = q.flotaId && otros.find(x => x.id !== q.id && x.flotaId === q.flotaId);
+    if (dupF) e.flota = 'Esa unidad de Flota ya está enlazada con ' + dupF.nombre + '.';
     if (!TIPOS_EQUIPO[q.tipo]) e.tipo = 'Escoja el tipo.';
     if (Object.keys(e).length) throw new ErrorValidacion(e);
   },
@@ -4811,10 +4817,12 @@ const Sello = {
       return new Uint8Array(await (await new Promise(ok => r.toBlob(ok, 'image/png'))).arrayBuffer());
     } catch (e) { return null; }
   },
-  /** El renglón del equipo: la placa o, si no tiene (una máquina, una canoa o un destino), su nombre */
+  /** El renglón del equipo: la placa o, si no tiene (una máquina, una canoa o un destino), su nombre.
+      Un «Equipo» (guadaña, planta…) lleva su código, no placa (2.34.0) */
   equipo(q) {
     if (q && q.placa) {
       const p = Txt.mayus(q.placa).trim(), m = p.replace(/[\s-]/g, '').match(/^([A-Z]{3})(\d{3})$/);
+      if (q.tipo === 'equipo') return { l: 'CÓDIGO', v: p };
       return { l: 'PLACA', v: m ? m[1] + ' ' + m[2] : p };
     }
     return { l: !q ? 'PLACA' : q.tipo === 'sede' ? 'DESTINO' : 'EQUIPO', v: q ? Txt.mayus(q.nombre) : '' };
@@ -5853,7 +5861,7 @@ const Flota = {
   /** Cómo queda en Facturación una unidad de Flota: lo mismo que hace el SQL 209 */
   datos(u) {
     const t = x => String(x == null ? '' : x).trim();
-    const tipo = ['carga', 'maquinaria', 'remolque', 'canoa', 'liviano', 'motor'].includes(u.tipo) ? u.tipo : 'otro';
+    const tipo = ['carga', 'maquinaria', 'remolque', 'canoa', 'liviano', 'motor', 'equipo'].includes(u.tipo) ? u.tipo : 'otro';
     const placa = Txt.mayus(t(u.placa));
     const nombre = Txt.mayus(tipo === 'canoa' ? 'Canoa ' + (t(u.alias) || placa)
       : tipo === 'maquinaria' ? [u.clase, u.marca, u.linea].map(t).filter(Boolean).join(' ') || placa : placa);
@@ -5883,10 +5891,44 @@ const Flota = {
     return JSON.stringify([q.tipo, q.placa, q.clase, q.detalle, q.nombre, q.alias]) !== antes;
   },
   aplicar(lista) { let c = false; lista.forEach(q => { if (this.ajustar(q, lista)) c = true; }); return c; },
+  /* «Unidad de Flota» en el equipo (2.34.0, SQL 221): el administrador enlaza a
+     mano un equipo con su unidad de Flota, en SINUGRAVAS o en JDPR. Una unidad
+     puede estar en las dos empresas, pero en cada una con un solo equipo */
+  /** Para comparar la línea o la marca con un nombre: sin tildes, espacios ni signos, como el SQL 221 */
+  clave(x) { return Txt.norm(x).toUpperCase().replace(/[^A-Z0-9]/g, ''); },
+  /** ¿Esta unidad parece ser este equipo? 1: la misma placa · 2: la línea de
+      Flota en su nombre, su placa u otros nombres · 3: la marca en su nombre u
+      otros nombres, si es del mismo tipo · 0: no. La regla con que el SQL 221
+      no deja que Flota cree en JDPR un equipo que ya está */
+  parecido(q, u) {
+    const pn = EquipoService.placaNorm, k = x => this.clave(x);
+    if (pn(u.placa) && pn(u.placa) === pn(q.placa)) return 1;
+    const linea = k(u.linea), marca = k(u.marca);
+    if (linea.length >= 3 && [q.nombre, q.placa].concat(q.alias || []).some(x => k(x).includes(linea))) return 2;
+    if (marca.length >= 3 && this.datos(u).tipo === q.tipo && [q.nombre].concat(q.alias || []).some(x => k(x).includes(marca))) return 3;
+    return 0;
+  },
+  /** Cómo se ve una unidad en la lista: «SNW865 · Volqueta · Kenworth T370 · 2015» */
+  etiqueta(u) {
+    const d = this.datos(u), pn = EquipoService.placaNorm;
+    return [d.nombre, d.placa && pn(d.placa) !== pn(d.nombre) ? d.placa : '',
+      d.tipo === 'maquinaria' ? String(u.modelo == null ? '' : u.modelo).trim() : [d.clase, d.detalle].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
+  },
+  /** Las unidades que se pueden enlazar con este equipo: las que no tiene otro
+      equipo de su empresa (en la otra empresa puede estar la misma). Primero
+      las que parecen ser él, de la más parecida a la menos */
+  opciones(q) {
+    const emp = Empresa.de(q);
+    const tomadas = new Set(Datos.crudo('equipos').filter(x => x.id !== q.id && x.flotaId && Empresa.de(x) === emp).map(x => x.flotaId));
+    return [...this.unidades.values()].filter(u => !tomadas.has(u.id))
+      .map(u => ({ id: u.id, n: this.parecido(q, u), t: this.etiqueta(u) }))
+      .sort((a, b) => (a.n || 9) - (b.n || 9) || a.t.localeCompare(b.t, 'es'));
+  },
   /** Para comparar nombres de canoas: sin la palabra «canoa» ni tildes */
   sinCanoa(x) { return Txt.norm(String(x || '').replace(/^\s*canoas?\s+/i, '')); },
-  /** Las unidades de Flota que todavía no tienen equipo aquí (sólo SINUGRAVAS
-      está en Flota). Las que ya están por su placa o, las canoas, por su
+  /** Las unidades de Flota que todavía no tienen equipo aquí, para crearlo con
+      su primera orden: sólo en SINUGRAVAS (en JDPR se enlazan a mano, con
+      «Unidad de Flota»). Las que ya están por su placa o, las canoas, por su
       nombre no se ofrecen dos veces: a esas las enlaza el SQL 209 */
   sinEquipo() {
     if (Empresa.activa !== 'SINUGRAVAS' || !this.unidades.size) return [];
@@ -6416,7 +6458,7 @@ const EquipoService = {
   /** Lo que se ve debajo del nombre: «Tractocamión · Marca y modelo · 2015» */
   sub(q) { return [q.clase || TIPOS_EQUIPO[q.tipo], q.detalle, q.placa && !this.placaNorm(q.nombre).includes(this.placaNorm(q.placa)) ? q.placa : ''].filter(Boolean).join(' · '); },
   /** El ícono de cada tipo, para reconocerlo de un vistazo */
-  icono(q) { return { carga: 'truck', liviano: 'truck', remolque: 'truck', maquinaria: 'cog', motor: 'cog', canoa: 'canoa', sede: 'building' }[q && q.tipo] || 'box'; },
+  icono(q) { return { carga: 'truck', liviano: 'truck', remolque: 'truck', maquinaria: 'cog', motor: 'cog', equipo: 'tool', canoa: 'canoa', sede: 'building' }[q && q.tipo] || 'box'; },
   async guardar(entrada) {
     Permiso.exigir('editar');
     const q = U.clonar(entrada);
@@ -7637,10 +7679,11 @@ const AccionesOrden = {
   imprimir(o) { Documento.imprimir(o); },
   /** «Copiar consecutivo» (Juan, 10/11/2026): lo que el proveedor pone en su
       factura, «Orden: OC-304-26» y debajo «Placa: THX523». Sin placa, el
-      nombre del equipo o el destino, como en el sello */
+      nombre del equipo o el destino, como en el sello. Un «Equipo» (guadaña,
+      planta…), «Código: EQ-001» (2.34.0) */
   consecutivo(o) {
     const q = o.equipoId ? EquipoService.porId(o.equipoId) : null, placa = q && String(q.placa || '').trim();
-    const para = placa ? 'Placa: ' + placa : q && q.nombre ? (q.tipo === 'sede' ? 'Destino: ' : 'Equipo: ') + q.nombre : '';
+    const para = placa ? (q.tipo === 'equipo' ? 'Código: ' : 'Placa: ') + placa : q && q.nombre ? (q.tipo === 'sede' ? 'Destino: ' : 'Equipo: ') + q.nombre : '';
     return ['Orden: ' + Modelo.codigo(o), para].filter(Boolean).join('\n');
   },
   async copiarConsecutivo(o) {
@@ -10262,7 +10305,7 @@ const VistaEquipos = {
     const l = Datos.equipos.filter(x => (!f.tipo || x.tipo === f.tipo) && EquipoService.coincide(x, f.q))
       .sort((a, b) => (b.activo - a.activo) || orden.indexOf(a.tipo) - orden.indexOf(b.tipo) || ((st.get(b.id) || {}).total || 0) - ((st.get(a.id) || {}).total || 0) || a.nombre.localeCompare(b.nombre, 'es'));
     if (!l.length && !deFlota.length) { $('#eqTabla', el).innerHTML = Comp.vacio('truck', 'Nada coincide', 'Pruebe con otra búsqueda o cree uno nuevo.'); return; }
-    const pillTipo = { carga: 'p-blue', maquinaria: 'p-sun', remolque: 'p-violet', canoa: 'p-green', liviano: 'p-brand', motor: 'p-amber', sede: 'p-gray', otro: 'p-gray' };
+    const pillTipo = { carga: 'p-blue', maquinaria: 'p-sun', remolque: 'p-violet', canoa: 'p-green', liviano: 'p-brand', motor: 'p-amber', equipo: 'p-amber', sede: 'p-gray', otro: 'p-gray' };
     $('#eqTabla', el).innerHTML = '<table class="tbl compacta"><thead><tr><th>Nombre</th><th>Tipo</th><th>Placa o código</th><th class="num">Órdenes</th><th class="num">Comprado</th><th>Última</th><th></th></tr></thead><tbody>' +
       l.map(x => {
         const s = st.get(x.id) || { n: 0, total: 0, ultima: '' };
@@ -10293,17 +10336,22 @@ const EquipoForm = {
       const usos = q.id ? EquipoService.usos(q) : 0;
       /* Enlazado con Flota: la placa, el tipo, la clase y la marca y modelo los trae Flota */
       const fl = q.flotaId ? ' disabled data-tip="Lo trae Flota: si está mal, se corrige allá"' : '';
+      /* Con qué unidad de Flota va lo escoge el administrador (2.34.0, SQL 221) */
+      const enlaza = Permiso.puede('configurar') && (Flota.unidades.size > 0 || !!q.flotaId);
       const m = Modal.abrir({
-        titulo: q.id ? 'Editar equipo o destino' : 'Nuevo equipo o destino', subtitulo: q.id ? esc(q.nombre) : 'Vehículo, máquina, remolque, canoa, camioneta o sede',
+        titulo: q.id ? 'Editar equipo o destino' : 'Nuevo equipo o destino', subtitulo: q.id ? esc(q.nombre) : 'Vehículo, máquina, equipo, remolque, canoa, camioneta o sede',
         cuerpo: '<div class="row"><div class="field" style="flex:2 1 240px"><label>Nombre<span class="req">*</span></label><input class="inp" id="eqNombre" value="' + attr(q.nombre) +
           '" placeholder="Ej.: CARGADOR, VOLQUETA, BODEGA…" autofocus><div class="err hidden" data-err="nombre"></div></div>' +
           '<div class="field"><label>Tipo<span class="req">*</span></label><select class="inp" id="eqTipo"' + fl + '>' +
           Object.keys(TIPOS_EQUIPO).map(k => '<option value="' + k + '"' + (q.tipo === k ? ' selected' : '') + '>' + TIPOS_EQUIPO[k] + '</option>').join('') + '</select></div></div>' +
+          (enlaza ? '<div class="field"><label>Unidad de Flota</label><select class="inp" id="eqFlota"></select>' +
+            '<div class="hint">Al enlazarlo, sus órdenes se ven en Flota, y la placa, el tipo, la clase y la marca y modelo los trae Flota. Sólo lo cambia el administrador.</div>' +
+            '<div class="err hidden" data-err="flota"></div></div>' : '') +
           '<div class="row"><div class="field"><label>Placa o código</label><input class="inp inp-mono" id="eqPlaca" value="' + attr(q.placa) + '" placeholder="Ej.: ABC123"' + fl + '>' +
           '<div class="hint">Se guarda en mayúsculas y sin espacios, para que no se repita.</div><div class="err hidden" data-err="placa"></div></div>' +
           '<div class="field"><label>Clase</label><input class="inp" id="eqClase" value="' + attr(q.clase) + '" placeholder="Ej.: Tractocamión"' + fl + '></div>' +
           '<div class="field" style="flex:1.4 1 200px"><label>Marca, modelo y año</label><input class="inp" id="eqDetalle" value="' + attr(q.detalle) + '" placeholder="Ej.: Marca y modelo · 2015"' + fl + '></div></div>' +
-          (q.flotaId ? '<div class="alert a-info mb12">' + Icon('link') + '<div>Enlazado con Flota: la placa, el tipo, la clase y la marca y modelo los trae Flota. Si algo está mal, se corrige allá. Aquí se cambian el nombre, los otros nombres y las notas.</div></div>' : '') +
+          '<div class="alert a-info mb12' + (q.flotaId ? '' : ' hidden') + '" id="eqFlotaAviso">' + Icon('link') + '<div>Enlazado con Flota: la placa, el tipo, la clase y la marca y modelo los trae Flota. Si algo está mal, se corrige allá. Aquí se cambian el nombre, los otros nombres y las notas.</div></div>' +
           '<div class="field"><label>Otros nombres</label><input class="inp" id="eqAlias" value="' + attr((q.alias || []).join(', ')) + '" placeholder="Separados por coma">' +
           '<div class="hint">Cómo más lo llaman (o el número del motor): sirve para encontrarlo al buscar.</div></div>' +
           '<div class="field"><label>Notas</label><input class="inp" id="eqNotas" value="' + attr(q.notas) + '" placeholder="Opcional"></div>' +
@@ -10312,13 +10360,61 @@ const EquipoForm = {
           '<button class="btn" data-cerrar>Cancelar</button><button class="btn btn-primary" id="eqOk">' + Icon('save', '', 14) + 'Guardar</button>',
         alCerrar: () => res(hecho)
       });
+      /* «Unidad de Flota»: al escoger una, se ve enseguida lo que trae Flota y
+         esos campos quedan quietos. «Sin enlazar» devuelve lo que estaba escrito */
+      const sel = $('#eqFlota', m), cuatro = ['#eqTipo', '#eqPlaca', '#eqClase', '#eqDetalle'];
+      let elegida = q.flotaId || '', suyos = null;
+      const leer = () => ({ tipo: $('#eqTipo', m).value, placa: $('#eqPlaca', m).value, clase: $('#eqClase', m).value, detalle: $('#eqDetalle', m).value });
+      const pintarFlota = () => {
+        const actual = Object.assign({}, q, leer(), { nombre: $('#eqNombre', m).value, alias: $('#eqAlias', m).value.split(',').map(s => s.trim()).filter(Boolean) });
+        const l = Flota.opciones(actual), parece = l.filter(o => o.n), demas = l.filter(o => !o.n);
+        const op = o => '<option value="' + attr(o.id) + '">' + esc(o.t) + '</option>';
+        sel.innerHTML = '<option value="">— Sin enlazar —</option>' +
+          (elegida && !l.some(o => o.id === elegida) ? '<option value="' + attr(elegida) + '">' + esc(elegida + (Flota.unidades.size ? ' · ya no está en Flota' : '')) + '</option>' : '') +
+          (parece.length ? '<optgroup label="Parece este">' + parece.map(op).join('') + '</optgroup>' : '') +
+          (demas.length ? '<optgroup label="' + (parece.length ? 'Las demás' : 'Unidades de Flota') + '">' + demas.map(op).join('') + '</optgroup>' : '');
+        sel.value = elegida;
+      };
+      const previa = () => {
+        const u = elegida && Flota.unidades.get(elegida), pon = (k, v) => { $(k, m).value = v; };
+        if (u) {
+          const d = Flota.datos(u), pn = EquipoService.placaNorm;
+          pon('#eqTipo', d.tipo);
+          /* La placa de Flota, si no la tiene otro equipo de esta empresa (como Flota.ajustar) */
+          if (pn(d.placa) && !Datos.crudo('equipos').some(x => x.id !== q.id && Empresa.de(x) === Empresa.de(q) && pn(x.placa) === pn(d.placa))) pon('#eqPlaca', d.placa);
+          if (d.clase) pon('#eqClase', d.clase);
+          if (d.detalle) pon('#eqDetalle', d.detalle);
+        } else if (!elegida && suyos) { cuatro.forEach((k, i) => pon(k, suyos[['tipo', 'placa', 'clase', 'detalle'][i]])); suyos = null; }
+        cuatro.forEach(k => {
+          const i = $(k, m);
+          i.disabled = !!elegida;
+          if (elegida) i.dataset.tip = 'Lo trae Flota: si está mal, se corrige allá'; else delete i.dataset.tip;
+        });
+        $('#eqFlotaAviso', m).classList.toggle('hidden', !elegida);
+      };
+      if (sel) {
+        pintarFlota();
+        sel.onchange = () => { if (!elegida && sel.value) suyos = leer(); elegida = sel.value; previa(); };
+        /* Lo que parece ser él depende del nombre, la placa y los otros nombres */
+        ['#eqNombre', '#eqAlias', '#eqPlaca', '#eqTipo'].forEach(k => $(k, m).addEventListener('change', pintarFlota));
+      }
       $('#eqOk', m).onclick = async () => {
         Object.assign(q, { nombre: $('#eqNombre', m).value, tipo: $('#eqTipo', m).value, placa: EquipoService.placaNorm($('#eqPlaca', m).value),
           clase: $('#eqClase', m).value, detalle: $('#eqDetalle', m).value, notas: $('#eqNotas', m).value,
           alias: $('#eqAlias', m).value.split(',').map(s => Txt.mayus(s.trim())).filter(Boolean), activo: $('#eqActivo', m).checked });
+        if (sel) {
+          if (!elegida) delete q.flotaId;
+          else if (elegida !== (base && base.flotaId)) {
+            /* Recién enlazado: entra lo de Flota como en el SQL 209, y la placa de
+               antes (y el nombre, si era la placa) quedan en «otros nombres» */
+            if (suyos) Object.assign(q, { tipo: suyos.tipo, placa: EquipoService.placaNorm(suyos.placa), clase: suyos.clase, detalle: suyos.detalle });
+            q.flotaId = elegida;
+            Flota.ajustar(q, Datos.crudo('equipos').filter(x => x.id !== q.id));
+          }
+        }
         try { hecho = await EquipoService.guardar(q); Modal.cerrar(m, hecho); Toast.ok('Guardado: <b>' + esc(hecho.nombre) + '</b>.'); }
         catch (e) {
-          const campos = { nombre: '#eqNombre', placa: '#eqPlaca' };
+          const campos = Object.assign({ nombre: '#eqNombre', placa: '#eqPlaca' }, sel ? { flota: '#eqFlota' } : {});
           Object.keys(campos).forEach(k => { $('[data-err="' + k + '"]', m).classList.add('hidden'); $(campos[k], m).classList.remove('is-err'); });
           const malos = e instanceof ErrorValidacion ? Object.keys(campos).filter(k => e.errores[k]) : [];
           malos.forEach(k => { const er = $('[data-err="' + k + '"]', m); er.textContent = e.errores[k]; er.classList.remove('hidden'); $(campos[k], m).classList.add('is-err'); });
@@ -11361,10 +11457,11 @@ const HojaFlota = {
   resumen: null,        // la última revisión de todas: { van, alDia, cuando }
   _pedidas: new Set(), _todasEn: 0, _t: null, _cuando: 0, _ocupado: false, _probado: 0,
   _marcas: new Map(), _cache: new WeakMap(), _hechas: new Map(), _vista: false, _rota: false,
-  /** ¿La hoja de esta orden se ve en Flota? Las mismas órdenes del 210 */
+  /** ¿La hoja de esta orden se ve en Flota? Las mismas órdenes del 210, y
+      desde el SQL 221 también las de JDPR (2.34.0) */
   aplica(o) {
     const eq = o && Datos.equipo(o.equipoId);
-    return !!(o && !o.excel && eq && eq.flotaId && Empresa.de(o) === 'SINUGRAVAS' && o.estado !== 'ANULADA' && o.tipo !== 'COTIZACION');
+    return !!(o && !o.excel && eq && eq.flotaId && o.estado !== 'ANULADA' && o.tipo !== 'COTIZACION');
   },
   /** Una imagen (el logo, una firma) por una marca corta, para la huella */
   marca(u) {
@@ -11383,7 +11480,9 @@ const HojaFlota = {
       quién entró (Parejas.impreso) */
   huella(o) {
     const eq = Datos.equipo(o.equipoId) || {};
-    const k = [Datos.cfg, o.proveedor ? null : Datos.prov(o.proveedorId), [eq.nombre, eq.tipo, eq.clase, eq.detalle, eq.placa].join('|'), Mantenimientos.de(o),
+    /* La de JDPR también con su propia configuración (el membrete, el logo) */
+    const k = [Datos.cfg, Empresa.de(o) === 'SINUGRAVAS' ? null : Datos.cfgs[Empresa.de(o)], o.proveedor ? null : Datos.prov(o.proveedorId),
+      [eq.nombre, eq.tipo, eq.clase, eq.detalle, eq.placa].join('|'), Mantenimientos.de(o),
       JSON.stringify(Parejas.impreso(o))];
     const c = this._cache.get(o);
     if (c && c.k.every((x, i) => x === k[i])) return c.h;
@@ -13358,6 +13457,64 @@ Pruebas.def('Flota: lo que ya está aquí por placa o por nombre de canoa no se 
   Empresa.poner('JDPR');
   try { Pruebas.igual(Flota.sinEquipo().length, 0, 'en JDPR no se ofrecen las unidades de Flota'); } finally { Empresa.poner('SINUGRAVAS'); }
 });
+Pruebas.def('Flota: el administrador enlaza a mano un equipo con su unidad, también en JDPR (SQL 221)', async () => {
+  Flota.poner([{ id: 'tjd6405', tipo: 'maquinaria', clase: 'Tractor', placa: 'MC990001', marca: 'John Deere', linea: '6405', modelo: '2015' },
+    { id: 'kub1', tipo: 'maquinaria', clase: 'Tractor', placa: 'MC990003', marca: 'Kubota', linea: 'M7040', modelo: '2018' },
+    { id: 'krz050', tipo: 'liviano', clase: 'Camioneta', placa: 'KRZ050', marca: 'Toyota', linea: 'Hilux', modelo: '2020' }]);
+  /* Como el administrador: abre el equipo, escoge en «Unidad de Flota» y guarda */
+  const enlazar = async (q, valor) => {
+    const espera = EquipoForm.abrir(q);
+    const m = $$('#modals .modal-bd').pop();
+    try {
+      const s = $('#eqFlota', m);
+      s.value = valor;
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      Pruebas.igual([$('#eqPlaca', m).disabled, $('#eqFlotaAviso', m).classList.contains('hidden')], [!!valor, !valor], 'con unidad, lo de Flota queda quieto');
+      $('#eqOk', m).click();
+    } catch (e) { Modal.cerrarTodos(); throw e; }
+    return espera;
+  };
+  /* SINUGRAVAS: la camioneta que ya estaba por su placa sale primero */
+  const kr = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'KRZ050', tipo: 'liviano', placa: 'KRZ050' }));
+  Pruebas.igual(Flota.opciones(kr).map(o => o.id + ':' + o.n), ['krz050:1', 'tjd6405:0', 'kub1:0']);
+  const k2 = await enlazar(kr, 'krz050');
+  Pruebas.igual([k2.flotaId, k2.placa, k2.clase, k2.detalle, k2.nombre], ['krz050', 'KRZ050', 'Camioneta', 'Toyota Hilux · 2020', 'KRZ050']);
+  Empresa.poner('JDPR');
+  try {
+    /* JDPR casi no tiene placas: por la línea en el nombre, o por la marca si es del mismo tipo */
+    const jd = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'TRACTOR JOHN DEERE 6405', tipo: 'maquinaria', placa: '6405' }));
+    const ku = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'TRACTOR KUBOTA', tipo: 'maquinaria' }));
+    const primera = q => { const o = Flota.opciones(q)[0]; return o.id + ':' + o.n; };
+    Pruebas.igual([primera(jd), primera(ku)], ['tjd6405:2', 'kub1:3']);
+    Pruebas.cierto(Flota.opciones(ku).some(o => o.id === 'krz050'), 'la que tiene SINUGRAVAS también se puede en JDPR');
+    const j2 = await enlazar(jd, 'tjd6405');
+    Pruebas.igual([j2.flotaId, j2.empresa, j2.nombre, j2.placa, j2.alias, j2.clase, j2.detalle],
+      ['tjd6405', 'JDPR', 'TRACTOR JOHN DEERE 6405', 'MC990001', ['6405'], 'Tractor', 'John Deere 6405 · 2015'], 'la placa de antes queda en otros nombres');
+    /* La misma unidad no va con dos equipos de JDPR, pero sí con uno de cada empresa */
+    Pruebas.cierto(!Flota.opciones(Datos.equipo(ku.id)).some(o => o.id === 'tjd6405'), 'ya tiene su equipo en JDPR');
+    await Pruebas.falla(() => EquipoService.guardar(Object.assign(U.clonar(Datos.equipo(ku.id)), { flotaId: 'tjd6405' })), ErrorValidacion, 'dos de JDPR con la misma unidad');
+    Pruebas.cierto(Flota.opciones(k2).some(o => o.id === 'tjd6405'), 'en SINUGRAVAS todavía se puede');
+    Pruebas.igual(Flota.sinEquipo().length, 0, 'en JDPR no hay unidades «nuevas»: se enlazan a mano');
+    /* Suelto otra vez: lo de Flota ya no manda y los campos se pueden cambiar */
+    const j3 = await enlazar(j2, '');
+    Pruebas.igual([j3.flotaId || null, j3.placa], [null, 'MC990001']);
+  } finally { Empresa.poner('SINUGRAVAS'); }
+  return 'KRZ050 en SINUGRAVAS; el tractor John Deere en JDPR, y suelto otra vez';
+});
+Pruebas.def('Flota: el tipo «Equipo» (guadañas, plantas, motobombas), como en Flota (SQL 221)', async () => {
+  Flota.poner([{ id: 'eq001', tipo: 'equipo', clase: 'Planta eléctrica', placa: 'EQ-001', marca: 'Kubota', linea: 'GL7000', modelo: '2021' },
+    { id: 'raro', tipo: 'dron', clase: 'Dron', placa: 'DR-1', marca: 'DJI', linea: 'Agras', modelo: '2024' }]);
+  const v = EquipoService.porId('FLOTA-eq001');
+  Pruebas.igual([v.tipo, v.nombre, v.placa, v.clase, v.detalle, TIPOS_EQUIPO[v.tipo], EquipoService.icono(v)],
+    ['equipo', 'EQ-001', 'EQ-001', 'Planta eléctrica', 'Kubota GL7000 · 2021', 'Equipo', 'tool'], 'su código como nombre, como la placa de un vehículo');
+  Pruebas.igual(EquipoService.porId('FLOTA-raro').tipo, 'otro', 'un tipo que no se conoce queda en «Otro»');
+  const q = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'MOTOBOMBA DE LA FINCA', tipo: 'equipo', placa: 'mb-07' }));
+  Pruebas.igual(Datos.equipo(q.id).tipo, 'equipo', 'también se escoge a mano');
+  Pruebas.igual([Sello.equipo(q), Sello.equipo({ tipo: 'carga', placa: 'thx523' })], [{ l: 'CÓDIGO', v: 'MB-07' }, { l: 'PLACA', v: 'THX 523' }], 'en el sello, su código y no «placa»');
+  const o = { id: 'X', empresa: Empresa.activa, tipo: 'SERVICIO', numero: Modelo.numero(1, Fecha.hoy()), fecha: Fecha.hoy(), equipoId: q.id };
+  Pruebas.igual(AccionesOrden.consecutivo(o).split('\n')[1], 'Código: MB-07', 'y al copiar el consecutivo');
+  return 'EQ-001 · Planta eléctrica · Kubota GL7000 · 2021; «Código: MB-07»';
+});
 Pruebas.def('Flota: la tarjeta del vehículo en la hoja de la orden', async ({ p1 }) => {
   const q = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'SNW865', tipo: 'carga', placa: 'SNW865', flotaId: 'snw865' }));
   Flota.poner([{ id: 'snw865', tipo: 'carga', clase: 'Volqueta', placa: 'SNW865', alias: '', marca: 'Kenworth', linea: 'T370', modelo: '2015', color: 'Amarillo',
@@ -13649,13 +13806,26 @@ Pruebas.def('Respaldo: lleva las remisiones y las devuelve al restaurar', async 
   await Respaldo.restaurar(obj);
   Pruebas.igual([Datos.remisiones.length, Datos.remision(r.id).numero, Datos.remision(r.id).items.length], [1, r.numero, r.items.length], 'volvió completa, con su número');
 });
-Pruebas.def('Hoja para Flota: van las órdenes de los vehículos de Flota, como en el 210', async ({ p1, e1 }) => {
+Pruebas.def('Hoja para Flota: van las órdenes de los vehículos de Flota, como en el 210, y las de JDPR (SQL 221)', async ({ p1, e1 }) => {
   const q = await Pruebas.vehiculo();
   const o = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: q.id }));
   const no = x => !HojaFlota.aplica(Object.assign(U.clonar(o), x));
-  Pruebas.igual([HojaFlota.aplica(o), no({ estado: 'ANULADA' }), no({ tipo: 'COTIZACION' }), no({ equipoId: e1.id }), no({ empresa: 'JDPR' }), no({ excel: { hoja: '289-26' } })],
-    [true, true, true, true, true, true]);
-  return 'la del vehículo sí; anulada, solicitud de cotización, sin Flota, de JDPR o del Excel, no';
+  Pruebas.igual([HojaFlota.aplica(o), no({ estado: 'ANULADA' }), no({ tipo: 'COTIZACION' }), no({ equipoId: e1.id }), no({ excel: { hoja: '289-26' } })],
+    [true, true, true, true, true]);
+  /* En JDPR, la de su equipo enlazado (con la misma unidad que tiene SINUGRAVAS) sí; la de la finca, no */
+  Empresa.poner('JDPR');
+  try {
+    const tractor = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'TRACTOR DE PRUEBA', tipo: 'maquinaria', flotaId: q.flotaId }));
+    const finca = await EquipoService.guardar(Object.assign(EquipoService.vacio(), { nombre: 'Finca de prueba' }));
+    const jt = await OrdenService.guardar(Object.assign(Pruebas.orden(p1), { equipoId: tractor.id }));
+    const jf = await OrdenService.guardar(Object.assign(Pruebas.orden(p1), { equipoId: finca.id }));
+    Pruebas.igual([jt.empresa, jt.tipo, HojaFlota.aplica(jt), HojaFlota.aplica(jf)], ['JDPR', 'PEDIDO', true, false]);
+    /* Su huella cambia con lo de JDPR que sale impreso, como su logo */
+    const oj = Datos.orden(jt.id), h = HojaFlota.huella(oj);
+    await Datos.guardarCfgEmpresa('JDPR', { logo: 'data:image/png;base64,LOGOJDPR' });
+    Pruebas.cierto(HojaFlota.huella(oj) !== h, 'con otro logo de JDPR, su hoja se debía rehacer');
+  } finally { Empresa.poner('SINUGRAVAS'); }
+  return 'la del vehículo sí, también en JDPR; anulada, solicitud de cotización, sin Flota o del Excel, no';
 });
 Pruebas.def('Hoja para Flota: la huella cambia con lo que sale impreso, no con lo demás', async ({ p1 }) => {
   const q = await Pruebas.vehiculo();
