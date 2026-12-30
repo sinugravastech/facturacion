@@ -385,9 +385,9 @@ table.tbl.compacta td{padding:6px 8px}
 @media (max-width:1340px){.content{padding-left:14px;padding-right:14px}}
 .tbl-wrap{overflow-x:auto;overflow-y:visible}
 .tbl-scroll{max-height:520px;overflow:auto}
-/* Órdenes sin cerrar: se distinguen de un vistazo sin gritar. */
-table.tbl tbody tr.est-ESPERANDO > td:first-child{box-shadow:inset 3px 0 0 var(--info-500)}
-table.tbl tbody tr.est-CONTABILIDAD > td:first-child{box-shadow:inset 3px 0 0 var(--warn-500)}
+/* Sin franja de color a la izquierda del número por el estado (Juan, 30/12/2026:
+   «Tanto color es enredo»): el estado ya lo dice su etiqueta. Las anuladas, en
+   gris y tachadas */
 table.tbl tbody tr.est-ANULADA > td{color:var(--text-3)}
 table.tbl tbody tr.est-ANULADA .t-num{text-decoration:line-through}
 /* El cabezote y su tráiler (Juan, 07/12/2026: «que aparezcan con una línea unidas»): juntas, con una línea como en el taller de Flota */
@@ -2073,7 +2073,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.35.0',
+  version: '2.35.1',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -14804,6 +14804,32 @@ Pruebas.def('La línea: une todas las órdenes de una misma entrada de Flota (el
     Pruebas.igual([s2, s1, dos, y, z].map(linea), ['', '', '', '', ''], 'sin consecutivos no hay línea');
   } finally { Prefs.set('filOrd', filtros); Prefs.set('ordOrd', ordOrd); VistaOrdenes.orden = orden; }
   return 'misma entrada: unidas, y al buscar se traen sin sumar';
+});
+/* Sin franja de color por el estado (Juan, 30/12/2026: «Tanto color es enredo») */
+Pruebas.def('Lista: sin franja de color a la izquierda del número por el estado; las anuladas siguen en gris y tachadas', async ({ p1 }) => {
+  const a = await OrdenService.guardar(Pruebas.orden(p1));
+  const b = await OrdenService.cambiarEstado(await OrdenService.guardar(Pruebas.orden(p1)), 'CONTABILIDAD', { permiso: 'pagar' });
+  const c = await OrdenService.cambiarEstado(await OrdenService.guardar(Pruebas.orden(p1)), 'ANULADA', { motivo: 'prueba' });
+  const filtros = Prefs.get('filOrd', {}), ordOrd = Prefs.get('ordOrd', { k: 'secuencia', d: -1 }), orden = VistaOrdenes.orden;
+  const el = document.createElement('div');
+  el.style.cssText = 'position:absolute;left:-30000px;top:0;width:1200px';
+  document.body.appendChild(el);
+  try {
+    Prefs.set('filOrd', {});
+    Prefs.set('ordOrd', { k: 'secuencia', d: -1 });
+    VistaOrdenes.orden = { k: 'secuencia', d: -1 };
+    VistaOrdenes.render(el, {}, {});
+    const td = o => $('tr[data-ir="/orden/' + o.id + '"] > td', el), cs = o => getComputedStyle(td(o));
+    Pruebas.igual([a, b, c].map(o => Datos.orden(o.id).estado), ['ESPERANDO', 'CONTABILIDAD', 'ANULADA'], 'una esperando cotización, otra en contabilidad y otra anulada');
+    Pruebas.igual([a, b, c].map(o => cs(o).boxShadow), ['none', 'none', 'none'], 'sin franja de color en ningún estado');
+    Pruebas.cierto(cs(c).color !== cs(a).color && cs(c).textDecorationLine.includes('line-through'), 'la anulada, en gris y tachada');
+    /* En la tabla corta (inicio, ficha del proveedor y del equipo), igual */
+    const corta = document.createElement('div');
+    corta.innerHTML = Comp.tablaOrdenes([a, b].map(o => Datos.orden(o.id)));
+    el.appendChild(corta);
+    Pruebas.igual($$('tbody tr > td:first-child', corta).map(x => getComputedStyle(x).boxShadow), ['none', 'none'], 'en la tabla corta tampoco');
+  } finally { Prefs.set('filOrd', filtros); Prefs.set('ordOrd', ordOrd); VistaOrdenes.orden = orden; el.remove(); }
+  return 'sin franja de color; el estado lo dice su etiqueta';
 });
 /* «Misma factura para el tráiler y el cabezote» (Juan, 07/12/2026) */
 Pruebas.def('Misma factura del cabezote y el tráiler: el total se reparte como los valores de las dos, o mitad y mitad', async () => {
