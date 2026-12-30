@@ -980,6 +980,11 @@ html:has(.modal-bd .ff){overflow:hidden;scrollbar-gutter:stable}
    adicional que diga entró con tráiler tal y la placa»). Con borde de rayas: es el
    otro vehículo. Cada orden suya abre la suya */
 .or-paras{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px}
+/* La de los dos: cuánto cuenta en Flota en cada uno, y «Repartir» (2.36.0) */
+.or-rep{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:2px 0 4px;font-size:12.5px;color:var(--text-2)}
+.or-rep svg{color:var(--accent)}
+.or-rep b{color:var(--text);font-weight:700}
+.or-rep .link{font-size:12.5px}
 .or-para.or-junto{border-style:dashed}
 .or-junto a{color:inherit;text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px}
 .or-junto a:hover{color:var(--accent);text-decoration-style:solid}
@@ -2073,7 +2078,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.35.1',
+  version: '2.36.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -5251,6 +5256,8 @@ const OrdenService = {
     /* La factura vale lo que suman sus artículos: compras les pone los valores
        cuando llega. Si se puso solo su valor, manda ese valor */
     if (o.factura && !o.factura.soloValor && o.total > 0) o.factura.valor = o.total;
+    /* El reparto de la de los dos sigue sumando su valor, aunque el valor cambie (ver LosDos.partir) */
+    LosDos.ajustar(o);
     const prov = Datos.prov(o.proveedorId);
     o.proveedor = Modelo.fotoProveedor(prov);
     const comunes = [];
@@ -5312,6 +5319,8 @@ const OrdenService = {
     if (!Fecha.valida(factura.fecha)) e.facturaFecha = 'Revise la fecha de la factura.';
     if (solo && !(valor > 0)) e.valorFactura = 'Escriba el valor de la factura.';
     if (!solo && !(Modelo.totalesArticulos(o).subtotal > 0)) e.valores = 'Ponga los valores de la factura en la columna «Valor unitario», o marque «Poner solo el valor de la factura».';
+    if (factura.reparto && !(Money.parse(factura.reparto.camion) >= 0 && Money.parse(factura.reparto.remolque) >= 0))
+      e.reparto = 'Lo del cabezote y lo del tráiler no pueden quedar en negativo: entre los dos suman el valor de la factura.';
     /* Una nueva que ya trae su factura (Juan, 11/11/2026): lo que le falte a la orden sale de una vez */
     if (!o.id) try { Validar.orden(o, { nueva: true }); } catch (x) { if (!(x instanceof ErrorValidacion)) throw x; Object.assign(e, x.errores); }
     if (Object.keys(e).length) throw new ErrorValidacion(e);
@@ -5321,6 +5330,11 @@ const OrdenService = {
     /* Una factura de verdad ya no es «sin factura». La que llega sola no es la de otra orden */
     delete o.factura.tarjeta; delete o.factura.nota;
     if (llega) delete o.factura.misma;
+    /* En la de los dos: cuánto es del cabezote y cuánto del tráiler (ver LosDos.partir). Sin decirlo, queda como estaba */
+    if ('reparto' in factura) {
+      if (factura.reparto) o.factura.reparto = { camion: Money.parse(factura.reparto.camion), remolque: Money.parse(factura.reparto.remolque) };
+      else delete o.factura.reparto;
+    }
     const nota = (llega ? 'Llegó la factura ' : 'Factura corregida: ') + numero + (solo ? ' · solo su valor, ' + Money.fmt(valor) : '');
     const opts = { estado: llega ? 'CONTABILIDAD' : ahora.estado, factura: true };
     /* La misma factura del cabezote y el tráiler (ver MismaFactura): el número y
@@ -5418,7 +5432,10 @@ const OrdenService = {
     if (!(valor > 0)) e.valorPagado = 'Escriba el valor que se pagó.';
     if (!Fecha.valida(pago.fecha)) e.pagoFecha = 'Revise la fecha del pago.';
     if (Object.keys(e).length) throw new ErrorValidacion(e);
+    /* Al corregirla, el reparto de la de los dos se queda y se ajusta al valor nuevo (ver LosDos.partir) */
+    const rep = corrige && o.factura && o.factura.reparto;
     o.factura = { numero: Modelo.TARJETA, fecha: pago.fecha, soloValor: true, valor, tarjeta: true };
+    if (rep) o.factura.reparto = rep;
     if (nota) o.factura.nota = nota;
     o.pago = { fecha: pago.fecha, nota: 'Con la tarjeta del operario' + (nota ? ' · ' + nota : ''), tarjeta: true };
     /* El comprobante, si lo adjuntaron, queda con los demás archivos de la orden */
@@ -5426,6 +5443,26 @@ const OrdenService = {
     o.adjuntos = (o.adjuntos || []).concat(nuevos.map(Adjuntos.meta));
     return this.guardar(o, nuevos, (corrige ? 'Pago con la tarjeta corregido: ' : 'Consignada a la tarjeta del operario · ') + Fecha.corta(pago.fecha) + ' · ' +
       Money.fmt(valor) + (nota ? ' · ' + nota : ''), { estado: 'PAGADA', factura: true, pago: true });
+  },
+  /** «Repartir» la de los dos (ver LosDos.partir): cuánto de su valor es del
+      cabezote y cuánto del tráiler, para Flota. Desde que tiene la factura (o el
+      pago con la tarjeta del operario) con su valor. r: { camion, remolque } */
+  async repartirDos(entrada, r) {
+    const o = U.clonar(this.actual(entrada));
+    Permiso.exigirOrden(o, 'editar');
+    if (o.estado === 'ANULADA') throw new ErrorDominio('La orden está anulada.');
+    const v = Money.cent(Modelo.valor(o));
+    if (!o.factura || !(v > 0)) throw new ErrorDominio('Primero ponga la factura con su valor: lo que se reparte es ese valor.');
+    const c = Money.parse(r && r.camion), t = Money.parse(r && r.remolque);
+    if (!(c >= 0) || !(t >= 0)) throw new ErrorValidacion({ reparto: 'Lo del cabezote y lo del tráiler no pueden quedar en negativo.' });
+    if (!Number.isInteger(t)) throw new ErrorValidacion({ reparto: 'Lo del tráiler va en pesos enteros: los centavos van con el cabezote.' });
+    if (Money.cent(c + t) !== v) throw new ErrorValidacion({ reparto: 'Las dos partes tienen que sumar el valor de la orden, ' + Money.fmt(v) + '.' });
+    const antes = LosDos.reparto(o);
+    if (antes && antes.camion === c && antes.remolque === t) return Datos.orden(o.id);
+    o.factura = Object.assign({}, o.factura, { reparto: { camion: c, remolque: t } });
+    const pl = LosDos.placas(o);
+    return this.guardar(o, [], 'Repartida entre los dos: ' + Money.fmt(c) + ' del cabezote' + (pl ? ' ' + pl.camion : '') + ' y ' + Money.fmt(t) + ' del tráiler' + (pl ? ' ' + pl.remolque : ''),
+      { factura: true });
   },
   /** Contabilidad, cuando la paga */
   async marcarPagada(entrada, pago) {
@@ -5450,6 +5487,7 @@ const OrdenService = {
     if (extra.quitarFactura) n.factura = null;
     /* Sin la factura que se puso solo con su valor, el total vuelve a ser lo que suman los artículos */
     if (extra.factura || extra.quitarFactura) this.ponerTotales(n);
+    LosDos.ajustar(n);
     if (extra.quitarPago) n.pago = null;
     if (extra.pago) n.pago = extra.pago;
     else if (anterior === 'PAGADA' && estado === 'CONTABILIDAD') n.pago = null;
@@ -6307,8 +6345,9 @@ const Parejas = {
    de su remolque. Se lee con public.flota_ordenes_de_los_dos() —el SQL 076 de
    Flota— como las parejas: con la sesión de quien entra y sin copia aquí. Llega
    {orden: {camion: {placa, numero, flota_id}, remolque: {…}}}. La orden va una
-   sola vez y con su valor completo: aquí no se reparte (Flota cuenta la mitad en
-   cada vehículo). En la lista sale con las dos placas y «Cabezote y tráiler»; en
+   sola vez y con su valor completo: aquí no se reparte. Flota cuenta la mitad en
+   cada vehículo, salvo que con la factura se diga cuánto es de cada uno (el
+   reparto, 2.36.0: ver partir). En la lista sale con las dos placas y «Cabezote y tráiler»; en
    la orden, «Para los dos»; impresa, en el sello y al copiar el consecutivo, las
    dos placas. Sin el 076, sin permiso o sin conexión todo sigue igual. */
 const LosDos = {
@@ -6419,16 +6458,60 @@ const LosDos = {
     if (!p) return '';
     return como === 'excel' ? 'Para los dos: cabezote ' + p.camion + ' y tráiler ' + p.remolque : 'Para los dos: el cabezote ' + p.camion + ' y el tráiler ' + p.remolque;
   },
-  /** En los detalles de la orden: cada placa abre las órdenes de su equipo, si aquí lo hay */
+  /** En los detalles de la orden: cada placa abre las órdenes de su equipo, si aquí lo hay, y cómo cuenta en Flota */
   detalle(o) {
     const p = this.placas(o), d = this.de(o);
     if (!p) return '';
     const una = (x, v) => { const e = this.equipo(x, o); return e ? '<a class="fw7" href="#/ordenes?equipo=' + attr(e.id) + '">' + esc(v) + '</a>' : '<b>' + esc(v) + '</b>'; };
+    const r = this.reparto(o), v = o.factura ? Modelo.valor(o) : 0;
     return '<dt>Para los dos</dt><dd>El cabezote ' + una(d.camion, p.camion) + ' y el tráiler ' + una(d.remolque, p.remolque) +
-      ' <span class="txt-3">· una sola orden en Flota; aquí va con su valor completo</span></dd>';
+      ' <span class="txt-3">· una sola orden en Flota; aquí va con su valor completo' +
+      (r ? '. En Flota cuenta ' + esc(Money.fmt(r.camion)) + ' en el cabezote y ' + esc(Money.fmt(r.remolque)) + ' en el tráiler' : v > 0 ? '. En Flota cuenta mitad y mitad' : '') + '</span></dd>';
   },
   /** En la hoja impresa: { camion, remolque }, o null. También va en la huella de la hoja de Flota */
-  impreso(o) { return this.placas(o); }
+  impreso(o) { return this.placas(o); },
+  /* El reparto (2.36.0; Juan, 30/12/2026: «no me deja repartir el valor
+     específico, tanto para el cabezote como para el tren, sino que manda a
+     justo la mitad para uno y la mitad para otro»): cuánto de su valor es del
+     cabezote y cuánto del tráiler. Queda en la factura, factura.reparto =
+     { camion, remolque }, y Flota lo lee con facturacion_costos_flota (el 223)
+     en lugar de mitad y mitad. Siempre suma el valor de la orden: lo del
+     tráiler en pesos enteros y los centavos, si hay, con el cabezote. 0 vale:
+     todo fue de uno. Sin reparto, Flota sigue con mitad y mitad */
+  /** El valor en dos: como estaba (si la suma no cambió, igual; si cambió, en
+      proporción) o, sin nada antes, mitad y mitad. null si no hay valor */
+  partir(total, antes) {
+    total = Money.parse(total);
+    if (!(total > 0)) return null;
+    const c = antes ? Money.parse(antes.camion) : 0, r = antes ? Money.parse(antes.remolque) : 0;
+    const s = c >= 0 && r >= 0 ? Money.cent(c + r) : 0;
+    const t = s === total ? r : s > 0 ? total * r / s : total / 2;
+    const rem = Math.min(Math.floor(total), Math.max(0, Math.floor(t + 1e-6)));
+    return { camion: Money.cent(total - rem), remolque: rem };
+  },
+  /** Lo que se escribió en una casilla ('camion' o 'remolque'): la otra es lo
+      que falta para el valor. Si se pasa del valor, la otra queda en negativo
+      y no se deja guardar */
+  escrito(total, k, v) {
+    total = Money.parse(total); v = Money.parse(v);
+    if (!(total > 0)) return null;
+    const rem = Math.floor((k === 'remolque' ? v : total - v) + 1e-6);
+    return { camion: Money.cent(total - rem), remolque: rem };
+  },
+  /** El reparto guardado, si suma el valor de la orden: { camion, remolque } o null */
+  reparto(o) {
+    const r = o && o.factura && o.factura.reparto, v = r ? Money.cent(Modelo.valor(o)) : 0;
+    if (!r || !(v > 0)) return null;
+    const c = Money.parse(r.camion), t = Money.parse(r.remolque);
+    return c >= 0 && t >= 0 && Number.isInteger(t) && Money.cent(c + t) === v ? { camion: c, remolque: t } : null;
+  },
+  /** Al guardar: el reparto que tenía la orden, otra vez sobre su valor de ahora */
+  ajustar(o) {
+    if (!o || !o.factura || !o.factura.reparto) return o;
+    const r = this.partir(Modelo.valor(o), o.factura.reparto);
+    if (r) o.factura.reparto = r; else delete o.factura.reparto;
+    return o;
+  }
 };
 
 /* La misma factura para el cabezote y su tráiler (Juan, 07/12/2026: «en el
@@ -7709,6 +7792,50 @@ const AccionesOrden = {
       };
     });
   },
+  /** «Repartir» la de los dos (ver LosDos.partir): cuánto de su valor es del
+      cabezote y cuánto del tráiler. Se escribe uno y el otro se ajusta solo */
+  repartirDos(o) {
+    return new Promise(res => {
+      let hecho = null;
+      const pl = LosDos.placas(o), v = Money.cent(Modelo.valor(o));
+      let r = LosDos.reparto(o) || LosDos.partir(v);
+      const campo = (k, t) => '<div class="field" style="flex:1 1 200px"><label for="rd' + k + '">' + esc(t) + '</label><input class="inp" id="rd' + k + '" inputmode="decimal" autocomplete="off">' +
+        '<div class="hint" id="rd' + k + 'P"></div></div>';
+      const m = Modal.abrir({
+        titulo: 'Repartir entre los dos', subtitulo: 'Orden ' + esc(Modelo.codigo(o)) + ' · ' + esc(Modelo.nombreProveedor(o)),
+        cuerpo: '<p class="fs13 txt-2 mb12">La orden vale <b>' + esc(Money.fmt(v)) + '</b>. Escriba cuánto es de uno: el otro se ajusta solo. Así lo cuenta Flota en cada vehículo.</p>' +
+          '<div class="row">' + campo('Cab', 'Cabezote' + (pl ? ' ' + pl.camion : '')) + campo('Tra', 'Tráiler' + (pl ? ' ' + pl.remolque : '')) + '</div>' +
+          '<div class="fs12 txt-2">Lo del tráiler va en pesos enteros; los centavos, si hay, van con el cabezote.</div><div class="fs12 txt-dang" id="rdErr"></div>',
+        pie: '<button class="btn" data-cerrar>Cancelar</button><button class="btn btn-primary" id="rdOk">' + Icon('check', '', 14) + 'Guardar el reparto</button>',
+        alCerrar: () => res(hecho)
+      });
+      const pintar = escribiendo => {
+        [['Cab', 'camion'], ['Tra', 'remolque']].forEach(([K, k]) => {
+          const inp = $('#rd' + K, m);
+          if (k !== escribiendo) inp.value = r ? Money.num(r[k]) : '';
+          $('#rd' + K + 'P', m).textContent = r && v > 0 ? Math.round(r[k] / v * 100) + ' % del valor' : '';
+          inp.classList.toggle('is-err', !!r && r[k] < 0);
+        });
+      };
+      pintar();
+      MoneyInput.unir($('#rdCab', m), x => { r = LosDos.escrito(v, 'camion', x); pintar('camion'); });
+      MoneyInput.unir($('#rdTra', m), x => { r = LosDos.escrito(v, 'remolque', x); pintar('remolque'); });
+      const boton = $('#rdOk', m), texto = boton.innerHTML;
+      boton.onclick = async () => {
+        boton.disabled = true;
+        $('#rdErr', m).textContent = '';
+        try {
+          hecho = await OrdenService.repartirDos(Datos.orden(o.id) || o, r);
+          Modal.cerrar(m, hecho);
+          Toast.ok('Repartida: <b>' + esc(Money.fmt(r.camion)) + '</b> del cabezote y <b>' + esc(Money.fmt(r.remolque)) + '</b> del tráiler.');
+        } catch (e) {
+          $('#rdErr', m).textContent = e instanceof ErrorValidacion ? Object.values(e.errores).join(' ') : e.message;
+          boton.disabled = false;
+          boton.innerHTML = texto;
+        }
+      };
+    });
+  },
   /** «Consignada a la tarjeta del operario» (Juan, 21/11/2026; ver
       OrdenService.guardarTarjeta): lo que se pagó, la fecha, una nota y el
       comprobante, si lo hay. La orden queda pagada de una vez. Con la orden ya
@@ -8428,11 +8555,17 @@ const VistaOrden = {
         '<u>' + Icon('link', '', 14) + '</u><b>' + esc(ld.remolque) + '</b><small>Tráiler</small>' + mant + '</div>'
       : eq ? '<div class="or-para">' + Icon(EquipoService.icono(eq), '', 16) + '<span>Para</span><b>' + esc(eq.nombre) + '</b>' +
       (EquipoService.sub(eq) ? '<small>' + esc(EquipoService.sub(eq)) + '</small>' : '') + mant + '</div>' : mant ? '<div class="or-para">' + mant + '</div>' : '';
+    /* Debajo, cuánto cuenta en Flota en cada uno y «Repartir», desde que tiene su factura (ver LosDos.partir) */
+    const rp = ld && o.factura && Modelo.valor(o) > 0 ? LosDos.reparto(o) : null;
+    const rep = ld && o.factura && Modelo.valor(o) > 0 ? '<div class="or-rep">' + Icon('truck', '', 13) +
+        (rp ? '<span>En Flota: <b>' + esc(Money.fmt(rp.camion)) + '</b> del cabezote y <b>' + esc(Money.fmt(rp.remolque)) + '</b> del tráiler</span>'
+          : '<span>En Flota cuenta mitad y mitad</span>') +
+        (Permiso.puedeOrden(o) && o.estado !== 'ANULADA' ? '<button type="button" class="link" id="odRepartir">' + (rp ? 'Cambiar el reparto' : 'Repartir') + '</button>' : '') + '</div>' : '';
     /* Si entró con su pareja en Flota, la tarjetita de con quién, al lado */
     const con = Parejas.tarjeta(o);
     let h = '<div class="page-head"><div><h1><button class="ph-back" id="odVolver" aria-label="Volver" data-tip="Volver">' + Icon('back', '', 16) + '</button>' +
       esc(TIPOS[o.tipo].t) + ' <span class="mono">N.º ' + esc(Modelo.codigo(o)) + '</span> ' + Comp.selEstado(o) + '</h1>' +
-      (con ? '<div class="or-paras">' + para + con + '</div>' : para) +
+      (con ? '<div class="or-paras">' + para + con + '</div>' : para) + rep +
       '<div class="ph-sub">' + esc(Fecha.larga(o.fecha)) + ' · ' + esc(Modelo.nombreProveedor(o)) + ' · ' +
       Txt.plural(o.items.length, 'artículo') + (Modelo.autor(o) ? ' · hecha por <b>' + esc(Modelo.autor(o)) + '</b>' : '') + '</div></div><div class="ph-actions">' +
       '<button class="btn" id="odCopiar" data-tip="Para pegarla en WhatsApp o en un correo">' + Icon('image', '', 14) + 'Copiar imagen</button>' +
@@ -8462,6 +8595,8 @@ const VistaOrden = {
     $('#odImp', el).onclick = () => AccionesOrden.imprimir(o);
     $('#odCopiar', el).onclick = () => Documento.copiarImagen(o);
     $('#odConsec', el).onclick = () => AccionesOrden.copiarConsecutivo(o);
+    const brp = $('#odRepartir', el);
+    if (brp) brp.onclick = async () => { if (await AccionesOrden.repartirDos(Datos.orden(o.id) || o)) recargar(); };
     el.addEventListener('change', async e => {
       const s = e.target.closest('select[data-estado]');
       if (!s) return;
@@ -8728,6 +8863,10 @@ const VistaOrdenForm = {
     this.parejas = this.modoFactura && o.estado === 'ESPERANDO' ? MismaFactura.candidatas(o) : [];
     this.misma = { si: !!q.misma && this.parejas.length > 0, con: this.parejas.length ? this.parejas[0].id : '', cab: 0, tra: 0, mano: false };
     this.recibo = { numero: '', fecha: '', solo: false, valor: 0 };
+    /* La de los dos (ver LosDos.partir): cuánto de la factura es del cabezote y
+       cuánto del tráiler. antes: como estaba guardada. mano: lo escribió quien
+       pone la factura, en la casilla k el valor v */
+    this.dos = { si: this.modoFactura && !!LosDos.placas(o), antes: (o.factura && o.factura.reparto) || null, r: null, mano: false, k: null, v: 0 };
     o.adjuntos = o.adjuntos || [];
     this.adjNuevos = [];
     this.completarFilas();
@@ -8815,7 +8954,7 @@ const VistaOrdenForm = {
         '<div class="hint" id="ofFacSoloAyuda">Si no se puede repartir por artículo</div></div>' +
       /* El PDF de la factura se adjunta aquí mismo, al lado de su número (Juan, 30/10/2026) */
       '<div class="field" style="flex:1 1 260px"><label>Factura en PDF o foto</label><div class="fac-adj"><button type="button" class="btn btn-sm" id="ofFacAdjBtn">' + Icon('clip', '', 12) + 'Adjuntar la factura</button>' +
-        '<div class="fac-adj-l" id="ofFacAdjLista"></div></div></div></div>' + this.htmlReparto() +
+        '<div class="fac-adj-l" id="ofFacAdjLista"></div></div></div></div>' + this.htmlReparto() + this.htmlDos() +
       '<div class="fs12 txt-2" id="ofFacNota"></div></div></div>';
   },
   /** La palomita «Misma factura para el tráiler y el cabezote» (ver MismaFactura),
@@ -8839,6 +8978,47 @@ const VistaOrdenForm = {
       '<div class="hint" id="ofMf' + k + 'P"></div></div>';
     return '<div class="mf-rep hidden" id="ofMfRep"><div class="mf-rep-h">Así se reparte el total</div><div class="row">' + campo('Cab') + campo('Tra') + '</div>' +
       '<div class="fs12 txt-2" id="ofMfNota"></div></div>';
+  },
+  /** En la de los dos: cuánto de la factura es del cabezote y cuánto del
+      tráiler, para Flota (ver LosDos.partir). Con la palomita de la misma
+      factura de dos órdenes no sale */
+  htmlDos() {
+    const pl = this.dos && this.dos.si ? LosDos.placas(this.o) : null;
+    if (!pl) return '';
+    const campo = (k, t) => '<div class="field"><label for="ofDos' + k + '">' + esc(t) + '</label><input class="inp" id="ofDos' + k + '" autocomplete="off">' +
+      '<div class="hint" id="ofDos' + k + 'P"></div></div>';
+    return '<div class="mf-rep" id="ofDosRep"><div class="mf-rep-h">Para los dos: así se reparte en Flota</div><div class="row">' +
+      campo('Cab', 'Cabezote ' + pl.camion) + campo('Tra', 'Tráiler ' + pl.remolque) + '</div><div class="fs12 txt-2" id="ofDosNota"></div></div>';
+  },
+  /** El valor con que va a quedar la orden: el de la casilla de la factura o lo que suman los artículos */
+  totalDos() {
+    return this.fac.solo ? Money.parse(this.fac.valor) : Modelo.totalesArticulos(this.o).total;
+  },
+  /** Las dos partes, sin tocar la que se está escribiendo. Si cambia el valor,
+      lo que se escribió se queda y el otro pone la diferencia. Sin escribir
+      nada: como estaba guardada (en proporción al valor) o mitad y mitad */
+  pintarDos(escribiendo) {
+    const el = this.el, d = this.dos, caja = $('#ofDosRep', el);
+    if (!d || !d.si || !caja) return;
+    caja.classList.toggle('hidden', this.misma.si);
+    const total = this.totalDos();
+    if (!escribiendo) d.r = d.mano ? LosDos.escrito(total, d.k, d.v) : LosDos.partir(total, d.antes);
+    [['Cab', 'camion'], ['Tra', 'remolque']].forEach(([K, k]) => {
+      const inp = $('#ofDos' + K, el), v = d.r ? d.r[k] : 0;
+      if (k !== escribiendo) inp.value = d.r ? Money.num(v) : '';
+      $('#ofDos' + K + 'P', el).textContent = d.r && total > 0 ? Math.round(v / total * 100) + ' % del valor' : '';
+      inp.classList.toggle('is-err', !!d.r && v < 0);
+    });
+    $('#ofDosNota', el).textContent = !(total > 0) ? 'Cuando ponga el valor, aquí se reparte entre el cabezote y el tráiler. Si no lo cambia, Flota cuenta mitad y mitad.'
+      : d.mano ? 'Usted lo escribió: el otro es lo que falta para el valor de la orden, ' + Money.fmt(total) + '. Lo del tráiler va en pesos enteros.'
+      : d.antes ? 'Como estaba repartida. Si la factura trae el valor de cada uno, cambie uno: el otro se ajusta solo.'
+      : 'Mitad y mitad. Si la factura trae el valor de cada uno, cambie uno: el otro se ajusta solo.';
+  },
+  /** Se escribió una parte: la otra es lo que falta para el valor */
+  partirDos(k, v) {
+    Object.assign(this.dos, { k, v, mano: true });
+    this.dos.r = LosDos.escrito(this.totalDos(), k, v);
+    this.marcar(); this.pintarDos(k);
   },
   /** La otra orden y cuál de las dos es la del cabezote y cuál la del tráiler */
   ladoMisma() {
@@ -8932,6 +9112,10 @@ const VistaOrdenForm = {
       if (solo.checked) valor.focus();
     });
     this.unirMisma();
+    if ($('#ofDosCab', el)) {
+      MoneyInput.unir($('#ofDosCab', el), v => this.partirDos('camion', v));
+      MoneyInput.unir($('#ofDosTra', el), v => this.partirDos('remolque', v));
+    }
     this.pintarSolo();
     /* La factura se adjunta al lado de su número, o soltándola encima del recuadro */
     const fac = $('#ofFacCard', el);
@@ -8978,6 +9162,7 @@ const VistaOrdenForm = {
     $('#ofFacValor', el).classList.toggle('hidden', !s);
     $('#ofFacSoloAyuda', el).classList.toggle('hidden', s);
     if ($('#ofMfRep', el)) $('#ofMfRep', el).classList.toggle('hidden', !mf);
+    if ($('#ofDosRep', el)) $('#ofDosRep', el).classList.toggle('hidden', mf);
     if (this.parejas.length && $('#ofPhSub', el)) $('#ofPhSub', el).textContent = mf ? 'Escriba una vez el número, la fecha y el valor total de la factura: se reparte entre las dos órdenes, y las dos pasan a contabilidad.'
       : 'Escriba el número de la factura y ponga abajo los valores de lo que compró, o solo el valor total de la factura. Al guardar, la orden pasa a contabilidad.';
     $('#ofFacSub', el).textContent = mf ? 'una sola factura para las dos órdenes' : s ? 'el valor va aquí arriba, sin precios por artículo' : 'los valores van abajo, en «Valor unitario»';
@@ -9382,6 +9567,7 @@ const VistaOrdenForm = {
         : this.modoFactura && this.misma.si ? 'Total = la parte de esta orden en la factura de los dos, como quedó arriba en «Así se reparte el total». Los precios de los artículos pueden quedar en blanco.'
         : 'Total = el valor ' + (pagado ? 'pagado' : 'de la factura') + ' que escribió arriba. Los precios de los artículos pueden quedar en blanco.';
       this.pintarSubItems();
+      this.pintarDos();
       return;
     }
     const menos = v => v ? '− ' + Money.fmt(v) : Money.fmt(0);
@@ -9396,6 +9582,7 @@ const VistaOrdenForm = {
       : o.ivaIncluido ? 'Los precios ya traen el IVA: no se suma. Total = lo que suman los artículos − retención − ReteICA + flete.'
       : 'Total = subtotal − retención − ReteICA + IVA + flete, como en la factura.';
     this.pintarSubItems();
+    this.pintarDos();
   },
   /** Al lado del proveedor: lo que suministra, sus condiciones y su última orden (también la del Excel) */
   pintarProveedor() {
@@ -9488,7 +9675,9 @@ const VistaOrdenForm = {
         ? await OrdenService.guardarFacturaMisma(this.o, { numero: $('#ofFacNum', el).value, fecha: $('#ofFacFecha', el).value, total: this.fac.valor, con: this.misma.con,
           mia: this.miParte(), otra: this.otraParte() }, this.adjNuevos)
         : this.modoFactura
-        ? await OrdenService.guardarFactura(this.o, { numero: $('#ofFacNum', el).value, fecha: $('#ofFacFecha', el).value, soloValor: this.fac.solo, valor: this.fac.valor }, this.adjNuevos)
+        ? await OrdenService.guardarFactura(this.o, Object.assign({ numero: $('#ofFacNum', el).value, fecha: $('#ofFacFecha', el).value, soloValor: this.fac.solo, valor: this.fac.valor },
+          /* El reparto de la de los dos, si se cambió o ya lo tenía: si no, Flota sigue con mitad y mitad */
+          this.dos.si && (this.dos.mano || this.dos.antes) ? { reparto: this.dos.r } : {}), this.adjNuevos)
         : pagada ? await OrdenService.guardarPagada(this.o, { numero: this.recibo.numero, fecha: this.recibo.fecha || this.o.fecha, soloValor: this.recibo.solo, valor: this.recibo.valor }, this.adjNuevos)
         : await OrdenService.guardar(this.o, this.adjNuevos);
       Router.sucio = false;
@@ -9511,7 +9700,7 @@ const VistaOrdenForm = {
         if (er.facturaFecha) $('#ofFacFecha', el).classList.add('is-err');
         if (er.pagoFecha && $('#ofPgFecha', el)) $('#ofPgFecha', el).classList.add('is-err');
         if (er.valorFactura && $('#ofFacValor', el)) $('#ofFacValor', el).classList.add('is-err');
-        if (er.reparto) $$('#ofMfCab,#ofMfTra', el).forEach(x => x.classList.add('is-err'));
+        if (er.reparto) $$(this.misma.si ? '#ofMfCab,#ofMfTra' : '#ofDosCab,#ofDosTra', el).forEach(x => x.classList.add('is-err'));
         if (er.valorPagado && $('#ofPgValor', el)) $('#ofPgValor', el).classList.add('is-err');
         if (er.equipo) $('#ofEq', el).classList.add('is-err');
         if (er.valores) $$('#ofItems input[data-k="valorUnitario"]', el).forEach((x, i) => { if (Modelo.itemValido(this.o.items[i])) x.classList.add('is-err'); });
@@ -14830,6 +15019,112 @@ Pruebas.def('Lista: sin franja de color a la izquierda del número por el estado
     Pruebas.igual($$('tbody tr > td:first-child', corta).map(x => getComputedStyle(x).boxShadow), ['none', 'none'], 'en la tabla corta tampoco');
   } finally { Prefs.set('filOrd', filtros); Prefs.set('ordOrd', ordOrd); VistaOrdenes.orden = orden; el.remove(); }
   return 'sin franja de color; el estado lo dice su etiqueta';
+});
+/* El reparto de la de los dos (2.36.0; Juan, 30/12/2026: «no me deja repartir el valor específico… sino que manda a justo la mitad») */
+Pruebas.def('Para los dos, el reparto: suma siempre el valor, lo del tráiler en pesos enteros; va con la factura, se ajusta si cambia el valor y se cambia con «Repartir»', async ({ p1 }) => {
+  const P = (t, a) => { const r = LosDos.partir(t, a); return r ? [r.camion, r.remolque] : null; };
+  Pruebas.igual(P(1000001), [500001, 500000], 'mitad y mitad, el peso que sobra al cabezote');
+  Pruebas.igual(P(1000000.5), [500000.5, 500000], 'los centavos, con el cabezote');
+  Pruebas.igual(P(1000000, { camion: 700000, remolque: 300000 }), [700000, 300000], 'si suma lo mismo, igual');
+  Pruebas.igual(P(2000000, { camion: 700000, remolque: 300000 }), [1400000, 600000], 'si cambia el valor, en proporción');
+  Pruebas.igual(P(500000, { camion: 1000000, remolque: 0 }), [500000, 0], 'todo de uno sigue de uno');
+  Pruebas.igual([P(0), P(1000, { camion: -1, remolque: 2 })], [null, [500, 500]], 'sin valor, nada; con algo raro, mitad y mitad');
+  const E = (t, k, v) => { const r = LosDos.escrito(t, k, v); return [r.camion, r.remolque]; };
+  Pruebas.igual([E(1000000, 'remolque', 250000), E(1000000, 'camion', 600000), E(1000000, 'remolque', 1200000)], [[750000, 250000], [600000, 400000], [-200000, 1200000]],
+    'se escribe uno y el otro es lo que falta; si se pasa, el otro queda en negativo');
+  const cab = await Pruebas.vehiculo();
+  const o = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO' }));
+  LosDos.poner({ [o.id]: { camion: { placa: 'SNW 865', flota_id: 'snw865' }, remolque: { placa: 'R79319', flota_id: 'r79319' } } });
+  await Pruebas.falla(() => OrdenService.repartirDos(o, { camion: 1, remolque: 0 }), ErrorDominio, 'sin factura no se reparte');
+  let g = await OrdenService.guardarFactura(o, { numero: 'FE-D1', fecha: Fecha.hoy(), soloValor: true, valor: '1.000.000', reparto: { camion: 700000, remolque: 300000 } });
+  Pruebas.igual([g.estado, g.factura.reparto, LosDos.reparto(g)], ['CONTABILIDAD', { camion: 700000, remolque: 300000 }, { camion: 700000, remolque: 300000 }], 'con la factura queda el reparto');
+  const e1 = await Pruebas.falla(() => OrdenService.guardarFactura(g, { numero: 'FE-D1', fecha: Fecha.hoy(), soloValor: true, valor: 1000000, reparto: { camion: 1200000, remolque: -200000 } }),
+    ErrorValidacion, 'en negativo no');
+  Pruebas.cierto(!!e1.errores.reparto, 'lo dice: ' + e1.errores.reparto);
+  /* Se corrige el valor sin tocar el reparto: se reparte otra vez en proporción */
+  g = await OrdenService.guardarFactura(g, { numero: 'FE-D1', fecha: Fecha.hoy(), soloValor: true, valor: 2000000 });
+  Pruebas.igual(g.factura.reparto, { camion: 1400000, remolque: 600000 }, 'nunca un reparto viejo con un valor nuevo');
+  /* «Repartir»: todo del cabezote */
+  g = await OrdenService.repartirDos(g, { camion: 2000000, remolque: 0 });
+  const ult = g.historial[g.historial.length - 1].nota;
+  Pruebas.igual([LosDos.reparto(g), g.estado, ult], [{ camion: 2000000, remolque: 0 }, 'CONTABILIDAD', 'Repartida entre los dos: $ 2.000.000 del cabezote SNW 865 y $ 0 del tráiler R79319'],
+    'cambiado con «Repartir», con su renglón');
+  const malos = [[{ camion: 1500000, remolque: 400000 }, 'sin sumar el valor'], [{ camion: 1000000.5, remolque: 999999.5 }, 'el tráiler con centavos'], [{ camion: 2100000, remolque: -100000 }, 'en negativo']];
+  for (const [r, que] of malos) {
+    const e = await Pruebas.falla(() => OrdenService.repartirDos(g, r), ErrorValidacion, que);
+    Pruebas.cierto(!!e.errores.reparto, que + ': ' + e.errores.reparto);
+  }
+  /* Si vuelve a esperar sin factura, el reparto se va con ella */
+  g = await OrdenService.cambiarEstado(g, 'ESPERANDO', { quitarFactura: true, quitarPago: true, permiso: 'pagar' });
+  Pruebas.igual([g.factura, LosDos.reparto(g)], [null, null], 'sin factura, sin reparto');
+  /* Con la tarjeta del operario: se reparte y, al corregir lo pagado, se ajusta */
+  g = await OrdenService.guardarTarjeta(g, { valor: '500.000', fecha: Fecha.hoy() });
+  g = await OrdenService.repartirDos(g, { camion: 100000, remolque: 400000 });
+  g = await OrdenService.guardarTarjeta(g, { valor: '1.000.000', fecha: Fecha.hoy() });
+  Pruebas.igual(LosDos.reparto(g), { camion: 200000, remolque: 800000 }, 'con la tarjeta, también');
+  return '700.000 + 300.000 → 1.400.000 + 600.000 → todo del cabezote';
+});
+Pruebas.def('Para los dos, el reparto en la hoja de «Llegó la factura» y en la orden: las dos casillas, «Repartir» y lo que cuenta Flota', async ({ p1 }) => {
+  const cab = await Pruebas.vehiculo();
+  const a = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO', items: Pruebas.sinPrecio() }));
+  const dos = { camion: { placa: 'SNW 865', flota_id: 'snw865' }, remolque: { placa: 'R79319', flota_id: 'r79319' } };
+  const div = document.createElement('div'), vo = document.createElement('div'), ir = Router.ir, refrescar = Shell.refrescar;
+  try {
+    /* Sin lo de Flota, la hoja de siempre */
+    VistaOrdenForm.render(div, { id: a.id }, { factura: '1' });
+    Pruebas.cierto(!$('#ofDosRep', div), 'si no es de los dos, no sale');
+    Router.sucio = false;
+    LosDos.poner({ [a.id]: dos });
+    VistaOrdenForm.render(div, { id: a.id }, { factura: '1' });
+    const caja = $('#ofDosRep', div), cabI = $('#ofDosCab', div), traI = $('#ofDosTra', div), solo = $('#ofFacSolo', div), valor = $('#ofFacValor', div);
+    Pruebas.cierto(caja && !caja.classList.contains('hidden') && $('label[for="ofDosCab"]', div).textContent === 'Cabezote SNW 865' &&
+      $('label[for="ofDosTra"]', div).textContent === 'Tráiler R79319', 'salen las dos casillas, cada una con su placa');
+    Pruebas.cierto(cabI.value === '' && /Cuando ponga el valor/.test($('#ofDosNota', div).textContent), 'sin valor, vacías: ' + $('#ofDosNota', div).textContent);
+    solo.checked = true; solo.dispatchEvent(new Event('change'));
+    valor.value = '1.000.001'; valor.dispatchEvent(new Event('input'));
+    Pruebas.igual([cabI.value, traI.value, $('#ofDosTraP', div).textContent, /Mitad y mitad/.test($('#ofDosNota', div).textContent)], ['500.001', '500.000', '50 % del valor', true],
+      'mitad y mitad, el peso que sobra al cabezote');
+    traI.value = '300.000'; traI.dispatchEvent(new Event('input'));
+    Pruebas.igual([cabI.value, /Usted lo escribió/.test($('#ofDosNota', div).textContent)], ['700.001', true], 'se cambia uno y el otro se ajusta');
+    /* Si después corrige el valor, lo que escribió se queda y el otro pone la diferencia */
+    valor.value = '2.000.002'; valor.dispatchEvent(new Event('input'));
+    Pruebas.igual([cabI.value, traI.value], ['1.700.002', '300.000'], 'lo escrito se queda');
+    valor.value = '1.000'; valor.dispatchEvent(new Event('input'));
+    Pruebas.igual([cabI.value, cabI.classList.contains('is-err')], ['-299.000', true], 'si ya no cabe, el otro en negativo y en rojo');
+    valor.value = '1.000.001'; valor.dispatchEvent(new Event('input'));
+    Pruebas.igual([cabI.value, traI.value, cabI.classList.contains('is-err')], ['700.001', '300.000', false], 'y al volver, como lo escribió');
+    $('#ofFacNum', div).value = 'FE-D2'; $('#ofFacNum', div).dispatchEvent(new Event('input'));
+    Router.ir = () => {}; Shell.refrescar = () => {};
+    await VistaOrdenForm.guardar();
+    let g = Datos.orden(a.id);
+    Pruebas.igual([g.estado, g.total, g.factura.reparto], ['CONTABILIDAD', 1000001, { camion: 700001, remolque: 300000 }], 'guardada con su reparto: ' + $('#ofErr', div).textContent);
+    /* En la orden: lo que cuenta en Flota y «Cambiar el reparto» */
+    VistaOrden.render(vo, { id: a.id });
+    Pruebas.cierto($('.or-rep', vo) && $('.or-rep', vo).textContent.includes('En Flota: $ 700.001 del cabezote y $ 300.000 del tráiler') && $('#odRepartir', vo).textContent === 'Cambiar el reparto',
+      'en la orden: ' + ($('.or-rep', vo) || {}).textContent);
+    Pruebas.cierto(LosDos.detalle(g).includes('En Flota cuenta $ 700.001 en el cabezote y $ 300.000 en el tráiler'), 'y en los detalles');
+    /* La ventana de «Repartir»: se escribe uno y el otro se ajusta */
+    const espera = AccionesOrden.repartirDos(g);
+    const m = $$('#modals .modal-bd').pop();
+    try {
+      Pruebas.igual([$('#rdCab', m).value, $('#rdTra', m).value], ['700.001', '300.000'], 'abre como estaba');
+      $('#rdCab', m).value = '1.000.001'; $('#rdCab', m).dispatchEvent(new Event('input'));
+      Pruebas.igual($('#rdTra', m).value, '0', 'todo del cabezote');
+      $('#rdOk', m).click();
+    } catch (er) { Modal.cerrarTodos(); throw er; }
+    g = await espera;
+    Pruebas.igual(Datos.orden(a.id).factura.reparto, { camion: 1000001, remolque: 0 }, 'guardado desde la ventana');
+    /* Sin reparto: mitad y mitad, y «Repartir». Una que espera la factura no dice nada */
+    const b = await OrdenService.guardar(Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO' }));
+    LosDos.poner({ [a.id]: dos, [b.id]: dos });
+    VistaOrden.render(vo, { id: b.id });
+    Pruebas.cierto(!$('.or-rep', vo), 'esperando la factura, nada');
+    await OrdenService.guardarFactura(Datos.orden(b.id), { numero: 'FE-D3', fecha: Fecha.hoy(), soloValor: true, valor: 400000 });
+    VistaOrden.render(vo, { id: b.id });
+    Pruebas.cierto($('.or-rep', vo).textContent.includes('En Flota cuenta mitad y mitad') && $('#odRepartir', vo).textContent === 'Repartir' && !Datos.orden(b.id).factura.reparto,
+      'con la factura y sin repartir: mitad y mitad, sin guardar nada');
+    return 'la hoja: $ 700.001 + $ 300.000; la ventana: todo del cabezote';
+  } finally { Router.ir = ir; Shell.refrescar = refrescar; Router.sucio = false; Combo.limpiar(); Modal.cerrarTodos(); }
 });
 /* «Misma factura para el tráiler y el cabezote» (Juan, 07/12/2026) */
 Pruebas.def('Misma factura del cabezote y el tráiler: el total se reparte como los valores de las dos, o mitad y mitad', async () => {
