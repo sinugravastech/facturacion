@@ -936,6 +936,37 @@ html:has(.modal-bd .ff){overflow:hidden;scrollbar-gutter:stable}
   .ff-hoja{width:min(100%,calc((100vh - 258px) * var(--r)))}
   .ff-pag{border-radius:4px;outline:1px solid var(--border);outline-offset:-1px}
 }
+/* «Repartir» con los adjuntos al lado (2.37.0; Juan, 30/12/2026: «que yo le vaya dando clic en cada
+   adjunto… y que se vaya viendo al lado derecho»): a la izquierda, las casillas y la lista; a la
+   derecha, el adjunto. La ventana llena la pantalla y lo de atrás no se mueve */
+.rd{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;height:100%}
+.rd-izq{overflow-y:auto;min-height:0;margin:-4px;padding:4px}
+.rd-izq .row{display:block}
+.rd-der{display:flex;flex-direction:column;min-height:0;min-width:0}
+.rd-h{margin:0 0 7px;font-size:12px;font-weight:650;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-izq .rd-h{margin-top:18px}
+.rd-lista{display:flex;flex-direction:column;gap:6px}
+.rd-lista button{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);
+  background:var(--surface-2);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer}
+.rd-lista button:hover{border-color:var(--border-strong);background:var(--surface-3)}
+.rd-lista button.on{border-color:var(--accent);background:var(--accent-soft)}
+.rd-lista svg{flex:none;color:var(--accent)}
+.rd-lista span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-lista small{font-size:11px;font-weight:500;color:var(--text-3);white-space:nowrap}
+.rd-ver{position:relative;flex:1;min-height:0;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;background:var(--surface-2)}
+.rd-hoja{position:absolute;inset:0;display:grid}
+.rd-hoja[hidden]{display:none}
+.rd-hoja iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+.rd-hoja .ff-msg{flex-direction:column;color:var(--text-2)}
+.rd-foto{overflow:auto;cursor:zoom-in;background:var(--ink-300)}
+.rd-foto img{display:block;width:100%;height:auto;background:#fff}
+.rd-foto.cerca{cursor:zoom-out}
+.rd-foto.cerca img{width:220%;max-width:none}
+html:has(.modal-bd .rd){overflow:hidden;scrollbar-gutter:stable}
+.modal-bd:has(.rd){padding:24px 20px}
+.modal:has(.rd){display:flex;flex-direction:column;height:100%}
+.modal:has(.rd) .modal-b{flex:1 1 auto;min-height:0;max-height:none;overscroll-behavior:contain}
+@media (max-width:760px){.modal-bd:has(.rd){padding:12px 10px}.rd{grid-template-columns:minmax(0,1fr);height:auto}.rd-izq{overflow:visible}.rd-ver{flex:none;height:68vh}}
 .adj-fac{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 6px 6px 10px;border-radius:var(--radius-sm);background:var(--accent-soft);font-size:12.5px}
 .adj-fac>svg{color:var(--accent);flex:0 0 auto}
 .adj-fac>span{flex:1;min-width:0}
@@ -2078,7 +2109,7 @@ const APP = Object.freeze({
   nombre: 'Facturación',
   area: 'Órdenes de compra',
   empresa: 'SINUGRAVAS S.A.S.',
-  version: '2.36.0',
+  version: '2.37.0',
   /* 3: los datos viven en la nube y el número de cada orden sale de las órdenes */
   esquema: 3,
   /* La base del navegador de la versión local (1.x). Ya no se guarda en ella:
@@ -5074,6 +5105,69 @@ const Adjuntos = {
         : '<div class="adj-img"><img src="' + attr(url) + '" alt="' + attr(a.nombre) + '"></div>',
       pie: '<a class="btn" href="' + attr(url) + '" download="' + attr(a.nombre) + '">' + Icon('download', '', 14) + 'Descargar</a><button class="btn btn-primary" data-cerrar>Cerrar</button>',
       alCerrar: () => setTimeout(() => URL.revokeObjectURL(url), 1500) });
+  },
+  /** Los adjuntos de a uno dentro de una caja (ver AccionesOrden.repartirDos).
+      Cada uno se trae la primera vez que se pide y queda abierto donde iba: al
+      volver a él sigue en la misma hoja. Los PDF, con el visor del navegador
+      como en ver(). Las fotos, a lo ancho, y un clic las acerca */
+  mirador(caja) {
+    const hojas = new Map();
+    let cerrado = false;
+    const mensaje = (el, x) => { el.innerHTML = '<div class="ff-msg">' + x + '</div>'; };
+    const traer = async (meta, h) => {
+      h.mal = false;
+      mensaje(h.el, 'Abriendo…');
+      let blob = null;
+      try { const a = await db.get('adjuntos', meta.id); if (a && a.datos) blob = await (await fetch(a.datos)).blob(); } catch (e) { blob = null; }
+      if (cerrado) return;
+      if (!blob) {
+        h.mal = true;
+        mensaje(h.el, 'No se encontró el archivo' + (db.nube ? ' en la nube. Revise la conexión y dele clic otra vez.' : '.'));
+        return;
+      }
+      h.url = URL.createObjectURL(blob);
+      if (meta.tipo !== 'application/pdf') {
+        h.el.innerHTML = '<div class="rd-foto" tabindex="0" role="button" aria-pressed="false" title="Clic para acercarla"><img src="' + attr(h.url) + '" alt="' + attr(meta.nombre) + '"></div>';
+        this.acercar(h.el.firstChild);
+      } else if (navigator.pdfViewerEnabled === false) {
+        mensaje(h.el, 'Este equipo no muestra los PDF aquí mismo.<a class="btn btn-sm" href="' + attr(h.url) + '" download="' + attr(meta.nombre) + '">' + Icon('download', '', 12) + 'Descargar</a>');
+      } else {
+        h.el.innerHTML = '<iframe src="' + attr(h.url) + '#navpanes=0&view=FitH" title="' + attr(meta.nombre) + '"></iframe>';
+      }
+    };
+    return {
+      ver(meta) {
+        let h = hojas.get(meta.id);
+        const nueva = !h;
+        if (nueva) {
+          h = { el: document.createElement('div') };
+          h.el.className = 'rd-hoja';
+          caja.appendChild(h.el);
+          hojas.set(meta.id, h);
+        }
+        hojas.forEach(x => { x.el.hidden = x !== h; });
+        return nueva || h.mal ? traer(meta, h) : Promise.resolve();
+      },
+      cerrar() { cerrado = true; setTimeout(() => hojas.forEach(h => h.url && URL.revokeObjectURL(h.url)), 1500); }
+    };
+  },
+  /** Una foto que se acerca al punto donde se le da clic, y con otro vuelve */
+  acercar(f) {
+    const cambiar = (x, y) => {
+      const r = $('img', f).getBoundingClientRect(), px = (x - r.left) / r.width, py = (y - r.top) / r.height;
+      const cerca = f.classList.toggle('cerca'), c = f.getBoundingClientRect(), n = $('img', f).getBoundingClientRect();
+      f.setAttribute('aria-pressed', String(cerca));
+      f.title = cerca ? 'Clic para verla completa' : 'Clic para acercarla';
+      f.scrollLeft = px * n.width - c.width / 2;
+      f.scrollTop = py * n.height - c.height / 2;
+    };
+    f.addEventListener('click', e => cambiar(e.clientX, e.clientY));
+    f.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      const c = f.getBoundingClientRect();
+      cambiar(c.left + c.width / 2, c.top + c.height / 2);
+    });
   }
 };
 
@@ -6498,6 +6592,8 @@ const LosDos = {
     const rem = Math.floor((k === 'remolque' ? v : total - v) + 1e-6);
     return { camion: Money.cent(total - rem), remolque: rem };
   },
+  /** Debajo de cada casilla: qué parte del valor es y, mientras escribe una suma, cuánto da */
+  pista(txt, v, total) { return (String(txt).includes('+') ? 'Suma ' + Money.fmt(v) + ' · ' : '') + Math.round(v / total * 100) + ' % del valor'; },
   /** El reparto guardado, si suma el valor de la orden: { camion, remolque } o null */
   reparto(o) {
     const r = o && o.factura && o.factura.reparto, v = r ? Money.cent(Modelo.valor(o)) : 0;
@@ -7413,15 +7509,26 @@ const MoneyInput = {
     const miles = ent ? Money.num(+ent) : c < 0 ? '' : '0';
     return c < 0 ? miles : miles + ',' + s.slice(c + 1).replace(/,/g, '').slice(0, 2);
   },
-  unir(input, alCambiar) {
+  /** «200000+150» → «200.000 + 150»: una suma, cada valor con sus miles. El «+»
+      del final se deja mientras se escribe el que sigue */
+  formatoSuma(txt) {
+    return String(txt || '').replace(/[^\d,+]/g, '').replace(/^\++/, '').split('+').filter((x, i, l) => x || i === l.length - 1)
+      .map((x, i) => (i ? ' +' + (x ? ' ' : '') : '') + this.formato(x)).join('');
+  },
+  /** Cuánto da: «200.000 + 150.000» → 350000 */
+  sumar(txt) { return Money.cent(String(txt || '').split('+').reduce((t, x) => t + (Money.parse(x) || 0), 0)); },
+  /** suma: la casilla también suma (Juan, 30/12/2026: «y que sume»). Se escribe
+      «200.000 + 150.000» y, al salir de ella o con Enter, queda 350.000 */
+  unir(input, alCambiar, suma) {
     input.classList.add('inp-money');
-    input.setAttribute('inputmode', 'decimal');
+    /* En el teléfono, el teclado que trae el «+» */
+    input.setAttribute('inputmode', suma ? 'tel' : 'decimal');
     /* Una sola coma: si ya hay centavos, otra coma o punto no hace nada */
     input.addEventListener('beforeinput', e => {
       if (e.inputType !== 'insertText' || (e.data !== '.' && e.data !== ',')) return;
       e.preventDefault();
       const v = input.value, a = input.selectionStart, b = input.selectionEnd;
-      if ((v.slice(0, a) + v.slice(b)).includes(',')) return;
+      if ((v.slice(0, a).split('+').pop() + v.slice(b).split('+')[0]).includes(',')) return;
       input.setRangeText(',', a, b, 'end');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -7429,20 +7536,30 @@ const MoneyInput = {
       /* Lo pegado, o lo que llega de una vez (autocompletar, dictado), se lee
          entero: «12605.04» trae centavos */
       if (e && (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop' || (e.data && e.data.length > 1))) {
-        const v = Money.parse(input.value);
-        input.value = v ? Money.num(v) : '';
+        const v = suma ? this.sumar(input.value) : Money.parse(input.value);
+        input.value = !v ? '' : suma ? input.value.split('+').map(x => Money.parse(x)).filter(x => x > 0).map(x => Money.num(x)).join(' + ') : Money.num(v);
         alCambiar && alCambiar(v);
         return;
       }
       const pos = input.selectionStart || 0;
-      const antes = input.value.slice(0, pos).replace(/[^\d,]/g, '').length;
-      input.value = this.formato(input.value);
+      const antes = input.value.slice(0, pos).replace(suma ? /[^\d,+]/g : /[^\d,]/g, '').length;
+      input.value = suma ? this.formatoSuma(input.value) : this.formato(input.value);
       let n = 0, i = 0;
-      for (; i < input.value.length && n < antes; i++) if (/[\d,]/.test(input.value[i])) n++;
+      for (; i < input.value.length && n < antes; i++) if ((suma ? /[\d,+]/ : /[\d,]/).test(input.value[i])) n++;
       try { input.setSelectionRange(i, i); } catch (er) { /* tipo sin selección */ }
-      alCambiar && alCambiar(Money.parse(input.value));
+      alCambiar && alCambiar(suma ? this.sumar(input.value) : Money.parse(input.value));
     };
     input.addEventListener('input', pintar);
+    if (suma) {
+      const cerrar = () => {
+        if (!input.value.includes('+')) return;
+        const v = this.sumar(input.value);
+        input.value = v ? Money.num(v) : '';
+        alCambiar && alCambiar(v);
+      };
+      input.addEventListener('blur', cerrar);
+      input.addEventListener('keydown', e => { if (e.key === 'Enter' && input.value.includes('+')) { e.preventDefault(); cerrar(); } });
+    }
     if (input.value) input.value = Money.parse(input.value) ? Money.num(Money.parse(input.value)) : '';
   }
 };
@@ -7793,7 +7910,9 @@ const AccionesOrden = {
     });
   },
   /** «Repartir» la de los dos (ver LosDos.partir): cuánto de su valor es del
-      cabezote y cuánto del tráiler. Se escribe uno y el otro se ajusta solo */
+      cabezote y cuánto del tráiler. Se escribe uno y el otro se ajusta solo. Si
+      la orden trae adjuntos, van al lado para guiarse con ellos (Juan,
+      30/12/2026): abre con el último, que casi siempre es la factura */
   repartirDos(o) {
     return new Promise(res => {
       let hecho = null;
@@ -7801,25 +7920,42 @@ const AccionesOrden = {
       let r = LosDos.reparto(o) || LosDos.partir(v);
       const campo = (k, t) => '<div class="field" style="flex:1 1 200px"><label for="rd' + k + '">' + esc(t) + '</label><input class="inp" id="rd' + k + '" inputmode="decimal" autocomplete="off">' +
         '<div class="hint" id="rd' + k + 'P"></div></div>';
+      const adj = o.adjuntos || [];
+      let mirador = null;
+      const casillas = '<p class="fs13 txt-2 mb12">La orden vale <b>' + esc(Money.fmt(v)) + '</b>. Escriba cuánto es de uno: el otro se ajusta solo. También puede sumar: 200.000 + 150.000.</p>' +
+        '<div class="row">' + campo('Cab', 'Cabezote' + (pl ? ' ' + pl.camion : '')) + campo('Tra', 'Tráiler' + (pl ? ' ' + pl.remolque : '')) + '</div>' +
+        '<div class="fs12 txt-2">Así lo cuenta Flota. Los centavos, si hay, van con el cabezote.</div><div class="fs12 txt-dang" id="rdErr"></div>';
       const m = Modal.abrir({
-        titulo: 'Repartir entre los dos', subtitulo: 'Orden ' + esc(Modelo.codigo(o)) + ' · ' + esc(Modelo.nombreProveedor(o)),
-        cuerpo: '<p class="fs13 txt-2 mb12">La orden vale <b>' + esc(Money.fmt(v)) + '</b>. Escriba cuánto es de uno: el otro se ajusta solo. Así lo cuenta Flota en cada vehículo.</p>' +
-          '<div class="row">' + campo('Cab', 'Cabezote' + (pl ? ' ' + pl.camion : '')) + campo('Tra', 'Tráiler' + (pl ? ' ' + pl.remolque : '')) + '</div>' +
-          '<div class="fs12 txt-2">Lo del tráiler va en pesos enteros; los centavos, si hay, van con el cabezote.</div><div class="fs12 txt-dang" id="rdErr"></div>',
+        titulo: 'Repartir entre los dos', subtitulo: 'Orden ' + esc(Modelo.codigo(o)) + ' · ' + esc(Modelo.nombreProveedor(o)), ancho: adj.length ? 'xwide' : '',
+        cuerpo: !adj.length ? casillas : '<div class="rd"><div class="rd-izq">' + casillas + '<div class="rd-h">Adjuntos de la orden</div><div class="rd-lista">' +
+          adj.map(a => '<button type="button" data-rd-ver="' + attr(a.id) + '" aria-pressed="false" title="' + attr(a.nombre) + '">' + Icon(a.tipo === 'application/pdf' ? 'doc' : 'image', '', 15) +
+            '<span>' + esc(a.nombre) + '</span><small>' + esc(Adjuntos.peso(a.tamano)) + '</small></button>').join('') +
+          '</div></div><div class="rd-der"><div class="rd-h" id="rdViendo" aria-live="polite"></div><div class="rd-ver" id="rdVer"></div></div></div>',
         pie: '<button class="btn" data-cerrar>Cancelar</button><button class="btn btn-primary" id="rdOk">' + Icon('check', '', 14) + 'Guardar el reparto</button>',
-        alCerrar: () => res(hecho)
+        alCerrar: () => { if (mirador) mirador.cerrar(); res(hecho); }
       });
+      if (adj.length) {
+        mirador = Adjuntos.mirador($('#rdVer', m));
+        const ver = id => {
+          const a = adj.find(x => x.id === id);
+          $$('[data-rd-ver]', m).forEach(b => { const on = b.dataset.rdVer === id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+          $('#rdViendo', m).textContent = 'Viendo ' + a.nombre;
+          return mirador.ver(a);
+        };
+        $('.rd-lista', m).addEventListener('click', e => { const b = e.target.closest('[data-rd-ver]'); if (b) ver(b.dataset.rdVer); });
+        ver(adj[adj.length - 1].id);
+      }
       const pintar = escribiendo => {
         [['Cab', 'camion'], ['Tra', 'remolque']].forEach(([K, k]) => {
           const inp = $('#rd' + K, m);
           if (k !== escribiendo) inp.value = r ? Money.num(r[k]) : '';
-          $('#rd' + K + 'P', m).textContent = r && v > 0 ? Math.round(r[k] / v * 100) + ' % del valor' : '';
+          $('#rd' + K + 'P', m).textContent = r && v > 0 ? LosDos.pista(inp.value, r[k], v) : '';
           inp.classList.toggle('is-err', !!r && r[k] < 0);
         });
       };
       pintar();
-      MoneyInput.unir($('#rdCab', m), x => { r = LosDos.escrito(v, 'camion', x); pintar('camion'); });
-      MoneyInput.unir($('#rdTra', m), x => { r = LosDos.escrito(v, 'remolque', x); pintar('remolque'); });
+      MoneyInput.unir($('#rdCab', m), x => { r = LosDos.escrito(v, 'camion', x); pintar('camion'); }, true);
+      MoneyInput.unir($('#rdTra', m), x => { r = LosDos.escrito(v, 'remolque', x); pintar('remolque'); }, true);
       const boton = $('#rdOk', m), texto = boton.innerHTML;
       boton.onclick = async () => {
         boton.disabled = true;
@@ -9006,13 +9142,12 @@ const VistaOrdenForm = {
     [['Cab', 'camion'], ['Tra', 'remolque']].forEach(([K, k]) => {
       const inp = $('#ofDos' + K, el), v = d.r ? d.r[k] : 0;
       if (k !== escribiendo) inp.value = d.r ? Money.num(v) : '';
-      $('#ofDos' + K + 'P', el).textContent = d.r && total > 0 ? Math.round(v / total * 100) + ' % del valor' : '';
+      $('#ofDos' + K + 'P', el).textContent = d.r && total > 0 ? LosDos.pista(inp.value, v, total) : '';
       inp.classList.toggle('is-err', !!d.r && v < 0);
     });
     $('#ofDosNota', el).textContent = !(total > 0) ? 'Cuando ponga el valor, aquí se reparte entre el cabezote y el tráiler. Si no lo cambia, Flota cuenta mitad y mitad.'
       : d.mano ? 'Usted lo escribió: el otro es lo que falta para el valor de la orden, ' + Money.fmt(total) + '. Lo del tráiler va en pesos enteros.'
-      : d.antes ? 'Como estaba repartida. Si la factura trae el valor de cada uno, cambie uno: el otro se ajusta solo.'
-      : 'Mitad y mitad. Si la factura trae el valor de cada uno, cambie uno: el otro se ajusta solo.';
+      : (d.antes ? 'Como estaba repartida.' : 'Mitad y mitad.') + ' Si la factura trae el valor de cada uno, cambie uno: el otro se ajusta solo. La casilla también suma: 200.000 + 150.000.';
   },
   /** Se escribió una parte: la otra es lo que falta para el valor */
   partirDos(k, v) {
@@ -9113,8 +9248,8 @@ const VistaOrdenForm = {
     });
     this.unirMisma();
     if ($('#ofDosCab', el)) {
-      MoneyInput.unir($('#ofDosCab', el), v => this.partirDos('camion', v));
-      MoneyInput.unir($('#ofDosTra', el), v => this.partirDos('remolque', v));
+      MoneyInput.unir($('#ofDosCab', el), v => this.partirDos('camion', v), true);
+      MoneyInput.unir($('#ofDosTra', el), v => this.partirDos('remolque', v), true);
     }
     this.pintarSolo();
     /* La factura se adjunta al lado de su número, o soltándola encima del recuadro */
@@ -15125,6 +15260,89 @@ Pruebas.def('Para los dos, el reparto en la hoja de «Llegó la factura» y en l
       'con la factura y sin repartir: mitad y mitad, sin guardar nada');
     return 'la hoja: $ 700.001 + $ 300.000; la ventana: todo del cabezote';
   } finally { Router.ir = ir; Shell.refrescar = refrescar; Router.sucio = false; Combo.limpiar(); Modal.cerrarTodos(); }
+});
+/* Los adjuntos al lado y las casillas que suman (2.37.0; Juan, 30/12/2026) */
+Pruebas.def('Repartir: las casillas suman «200.000 + 150.000», cada valor con sus miles, y al salir queda el resultado', async () => {
+  Pruebas.igual(['200000+150000', '200000+', '+5', '1000++2', '12605,5+100', 'a+b', ''].map(x => MoneyInput.formatoSuma(x)),
+    ['200.000 + 150.000', '200.000 +', '5', '1.000 + 2', '12.605,5 + 100', '', ''], 'cada valor con sus miles');
+  Pruebas.igual(['200.000 + 150.000', '200.000 +', '350.000', '0,5 + 0,25', ''].map(x => MoneyInput.sumar(x)), [350000, 200000, 350000, 0.75, 0], 'lo que da');
+  const con = document.createElement('input'), sin = document.createElement('input');
+  let v = null, w = null;
+  document.body.append(con, sin);
+  try {
+    MoneyInput.unir(con, x => { v = x; }, true);
+    MoneyInput.unir(sin, x => { w = x; });
+    const poner = (i, x) => { i.value = x; i.setSelectionRange(x.length, x.length); i.dispatchEvent(new Event('input')); };
+    poner(con, '200.000+');
+    Pruebas.igual([con.value, con.selectionStart, v], ['200.000 +', 9, 200000], 'el «+» se deja');
+    poner(con, '200.000 +150000');
+    Pruebas.igual([con.value, con.selectionStart, v], ['200.000 + 150.000', 17, 350000], 'y el cursor sigue al final');
+    /* Una coma en cada valor de la suma */
+    poner(con, '1.000,5 + 200');
+    con.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ',', cancelable: true }));
+    Pruebas.igual([con.value, v], ['1.000,5 + 200,', 1200.5], 'la segunda también lleva centavos');
+    con.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ',', cancelable: true }));
+    Pruebas.igual(con.value, '1.000,5 + 200,', 'pero una sola coma en cada uno');
+    con.dispatchEvent(new Event('blur'));
+    Pruebas.igual([con.value, v], ['1.200,50', 1200.5], 'al salir, el resultado');
+    poner(con, '1.200,5 + 99,5');
+    con.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    Pruebas.igual([con.value, v], ['1.300', 1300], 'con Enter también');
+    con.value = '200.000 + 12605.04';
+    con.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste' }));
+    Pruebas.igual([con.value, v], ['200.000 + 12.605,04', 212605.04], 'pegada');
+    /* Las demás casillas de plata siguen igual */
+    poner(sin, '200.000+15');
+    Pruebas.igual([sin.value, w, sin.getAttribute('inputmode')], ['20.000.015', 20000015, 'decimal'], 'las demás no suman');
+  } finally { con.remove(); sin.remove(); }
+  return '200.000 + 150.000 → 350.000';
+});
+Pruebas.def('Repartir con los adjuntos al lado: abre con el último, con un clic se ve otro sin perder lo escrito, y una foto se acerca', async ({ p1 }) => {
+  const cab = await Pruebas.vehiculo(), c = document.createElement('canvas');
+  c.width = 60; c.height = 90;
+  const archivo = (nombre, tipo, datos) => ({ id: ID(), nombre, tipo, tamano: 1000, en: Fecha.ahora(), datos });
+  const cot = archivo('cotizacion.pdf', 'application/pdf', 'data:application/pdf;base64,AA=='), foto = archivo('foto.jpg', 'image/jpeg', c.toDataURL('image/jpeg')),
+    fac = archivo('FE-D9.pdf', 'application/pdf', 'data:application/pdf;base64,AA==');
+  const nueva = Pruebas.orden(p1, { equipoId: cab.id, tipo: 'SERVICIO' });
+  nueva.adjuntos = [cot, foto].map(Adjuntos.meta);
+  const o = await OrdenService.guardar(nueva, [cot, foto]);
+  LosDos.poner({ [o.id]: { camion: { placa: 'SNW 865', flota_id: 'snw865' }, remolque: { placa: 'R79319', flota_id: 'r79319' } } });
+  let g = await OrdenService.guardarFactura(o, { numero: 'FE-D9', fecha: Fecha.hoy(), soloValor: true, valor: 1000000 });
+  g = await OrdenService.adjuntar(g, fac);
+  const hasta = async (f, que) => { for (let i = 0; i < 100; i++) { const x = f(); if (x) return x; await new Promise(r => setTimeout(r, 30)); } throw new Error('No salió: ' + que); };
+  const espera = AccionesOrden.repartirDos(g), m = $$('#modals .modal-bd').pop();
+  try {
+    const botones = $$('[data-rd-ver]', m), hojas = () => $$('.rd-hoja', m), viendo = () => $('#rdViendo', m).textContent;
+    Pruebas.igual([botones.map(b => $('span', b).textContent), botones.map(b => b.getAttribute('aria-pressed')), viendo(), $('.modal', m).classList.contains('xwide')],
+      [['cotizacion.pdf', 'foto.jpg', 'FE-D9.pdf'], ['false', 'false', 'true'], 'Viendo FE-D9.pdf', true], 'salen todos y abre con el último');
+    const pdf = await hasta(() => $('.rd-hoja iframe, .rd-hoja a[download]', m), 'la factura');
+    $('#rdTra', m).value = '200.000 + 150.000';
+    $('#rdTra', m).dispatchEvent(new Event('input'));
+    Pruebas.igual([$('#rdCab', m).value, $('#rdTraP', m).textContent], ['650.000', 'Suma $ 350.000 · 35 % del valor'], 'la suma se ve mientras se escribe');
+    botones[1].click();
+    const f = await hasta(() => $('.rd-foto', m), 'la foto');
+    Pruebas.igual([viendo(), hojas().map(h => h.hidden), $('#rdTra', m).value], ['Viendo foto.jpg', [true, false], '200.000 + 150.000'], 'se ve la foto y lo escrito sigue ahí');
+    f.click();
+    Pruebas.igual([f.classList.contains('cerca'), f.getAttribute('aria-pressed')], [true, 'true'], 'un clic la acerca');
+    f.click();
+    Pruebas.cierto(!f.classList.contains('cerca'), 'y con otro vuelve');
+    botones[2].click();
+    Pruebas.cierto(hojas().length === 2 && !hojas()[0].hidden && hojas()[0].contains(pdf), 'al volver a la factura es la misma hoja, sin traerla otra vez');
+    /* Uno que no se encuentra lo dice, y no tumba la ventana */
+    await db.remove('adjuntos', cot.id);
+    botones[0].click();
+    await hasta(() => hojas()[2] && /No se encontró el archivo/.test(hojas()[2].textContent), 'el aviso del que no está');
+    $('#rdTra', m).dispatchEvent(new Event('blur'));
+    Pruebas.igual($('#rdTra', m).value, '350.000', 'al salir de la casilla queda el resultado');
+    $('#rdOk', m).click();
+  } catch (er) { Modal.cerrarTodos(); throw er; }
+  await espera;
+  Pruebas.igual(Datos.orden(o.id).factura.reparto, { camion: 650000, remolque: 350000 }, 'guardado');
+  /* Sin adjuntos, la ventana de antes */
+  const s = Datos.orden(o.id), sinNada = AccionesOrden.repartirDos(Object.assign(U.clonar(s), { adjuntos: [] })), m2 = $$('#modals .modal-bd').pop();
+  try { Pruebas.cierto(!$('.rd', m2) && !$('.modal', m2).classList.contains('xwide') && $('#rdCab', m2).value === '650.000', 'sin adjuntos, la ventana sencilla'); } finally { Modal.cerrar(m2); }
+  Pruebas.igual(await sinNada, null, 'cerrarla no guarda nada');
+  return 'factura, foto y cotización al lado; 200.000 + 150.000 → tráiler 350.000';
 });
 /* «Misma factura para el tráiler y el cabezote» (Juan, 07/12/2026) */
 Pruebas.def('Misma factura del cabezote y el tráiler: el total se reparte como los valores de las dos, o mitad y mitad', async () => {
